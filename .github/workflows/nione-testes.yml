@@ -1,0 +1,19 @@
+name: Testes dos serviços de futebol
+on:
+  push:
+    branches: [nione/servicos-e-premier]
+    paths: ['nione/**', '.github/workflows/nione-testes.yml']
+  pull_request:
+    paths: ['nione/**', '.github/workflows/nione-testes.yml']
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar fila, pênaltis e seleção da Premier League
+        working-directory: nione
+        run: |
+          python3 -m compileall -q .
+          python3 -m unittest -v

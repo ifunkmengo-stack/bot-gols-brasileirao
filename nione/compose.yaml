@@ -1,0 +1,54 @@
+services:
+  gols:
+    build:
+      context: .
+      args:
+        BOT_IMAGE: ${BOT_IMAGE:-nione-goalbot:recibos-20261129}
+    image: nione-gols-e-sites:local
+    container_name: nione-alertas-telegram
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Informe o destino que ja esta em uso}
+      SSL_CERT_FILE: /run/ca-do-ambiente.pem
+      HTTPS_PROXY:
+      HTTP_PROXY:
+      https_proxy:
+      http_proxy:
+      NO_PROXY:
+      no_proxy:
+    volumes:
+      - estado:/state
+      - config:/run/goalbot:ro
+      - /etc/hosts:/etc/hosts:ro
+      - /etc/ssl/certs/ca-certificates.crt:/run/ca-do-ambiente.pem:ro
+  sites:
+    image: nione-gols-e-sites:local
+    entrypoint: [python, /app/sites.py]
+    container_name: nione-lances-sites
+    depends_on: [gols]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      SSL_CERT_FILE: /run/ca-do-ambiente.pem
+      HTTPS_PROXY:
+      HTTP_PROXY:
+      https_proxy:
+      http_proxy:
+      NO_PROXY:
+      no_proxy:
+    volumes:
+      - estado:/state
+      - /etc/hosts:/etc/hosts:ro
+      - /etc/ssl/certs/ca-certificates.crt:/run/ca-do-ambiente.pem:ro
+volumes:
+  estado:
+    external: true
+    name: nione_estado
+  config:
+    external: true
+    name: nione_config
