@@ -729,8 +729,8 @@ def start(path, chat_id, username, notify=None, *, include_incidents=True, retry
                     if reconcile_one(db, username, chat_id, include_incidents=include_incidents,
                                      retry_health=retry_health) and notify:
                         notify()
-                    if retry_health is not None:
-                        retry_health.check(db)
+                    if retry_health is not None and retry_health.check(db) and notify:
+                        notify()
                 except (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
                     LOG.warning("Conferência do canal adiada (%s, HTTP %s)", type(exc).__name__, getattr(exc, "code", None))
                 time.sleep(3)

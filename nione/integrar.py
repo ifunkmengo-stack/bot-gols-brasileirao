@@ -17,6 +17,15 @@ def changed(source, patches):
 def apply(source):
     before = '*(threading.Thread(target=fontes.worker,args=(path,source,LEAGUES,CLUB_NAMES,inbox),daemon=True)\n                 for source in (*fontes.MATCH_READERS,"espn_lances"))'
     patches = [
+        ('            # Telegram provides no idempotency key for sendMessage.',
+         '            from canal_publico import hold_new_goal\n'
+         '            if not incident and hold_new_goal(db):\n                continue\n'
+         '            # Telegram provides no idempotency key for sendMessage.'),
+        ('                if msg is None and (exc.before_send or 400 <= exc.code < 500):',
+         '                if msg is None and not incident and (exc.code in (0,429) or 500 <= exc.code < 600):\n'
+         '                    from canal_publico import pause_sends\n'
+         '                    pause_sends(db,exc,time.time())\n'
+         '                if msg is None and (exc.before_send or 400 <= exc.code < 500):'),
         ('JOIN games m ON g.game=m.id WHERE NOT g.uncertain AND (g.msg IS NOT NULL',
          'JOIN games m ON g.game=m.id LEFT JOIN goal_channel_coverage c '
          'ON c.event=g.id AND c.game=g.game AND c.h=g.h AND c.a=g.a AND c.side=g.side '

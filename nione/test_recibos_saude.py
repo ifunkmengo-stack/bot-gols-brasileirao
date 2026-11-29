@@ -46,7 +46,7 @@ class SaudeAntesDeReenviar(unittest.TestCase):
         self.assertEqual(self.fixture.goal(), (None, 1))
         self.assertEqual(self.calls, ["getMe"])
         self.health = RetryHealth(self, clock=lambda: self.now)
-        self.now += 15
+        self.now += 5
         self.assertFalse(self.cycle())
         self.assertEqual(len(self.calls), 1)
         self.now += 35
@@ -78,13 +78,13 @@ class SaudeAntesDeReenviar(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.now += 32
         self.answer = TelegramError(503)
-        for delay in (30, 60, 120, 120):
+        for delay in (10, 20, 30, 30):
             self.assertFalse(self.cycle())
             stored = self.db.execute("SELECT value FROM meta WHERE key='goal_retry_health'").fetchone()[0]
             resume, previous = map(int, stored.split(","))
             self.assertEqual(previous, delay)
             self.assertGreaterEqual(resume, self.now + delay)
-            self.now = resume + 5
+            self.now = max(resume + 1, self.now + 31)
         self.assertEqual(self.fixture.goal(), (None, 1))
 
     def test_no_probe_for_inconclusive_or_positive_evidence(self):
@@ -115,3 +115,24 @@ class SaudeAntesDeReenviar(unittest.TestCase):
         self.assertFalse(self.cycle())
         self.assertEqual(self.fixture.goal(), (None, 1))
         self.assertEqual(self.db.execute("SELECT attempted_at FROM send_attempts").fetchone()[0], 1000)
+
+    def test_only_the_active_sender_worker_can_hold_unattempted_goals(self):
+        import canal_publico
+        from unittest.mock import Mock
+        worker = Mock()
+        worker.is_alive.return_value = True
+        with patch.object(canal_publico, "_active_receipts", (worker, self.health)):
+            self.assertFalse(canal_publico.hold_new_goal(self.db))
+            canal_publico.pause_sends(self.db, TelegramError(503), self.now)
+            self.assertTrue(canal_publico.hold_new_goal(self.db))
+            self.assertFalse(self.health.check(self.db))
+            self.assertEqual(self.calls, [])
+            self.now += 17
+            self.assertTrue(self.health.check(self.db))
+            self.assertFalse(canal_publico.hold_new_goal(self.db))
+            self.assertFalse(self.health.check(self.db))
+            self.assertEqual(self.calls, ["getMe"])
+            canal_publico.pause_sends(self.db, TelegramError(503), self.now)
+            worker.is_alive.return_value = False
+            self.assertFalse(canal_publico.hold_new_goal(self.db))
+        self.assertFalse(canal_publico.hold_new_goal(self.db))
