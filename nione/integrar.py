@@ -6,9 +6,19 @@ from pathlib import Path
 def apply(source):
     before = '*(threading.Thread(target=fontes.worker,args=(path,source,LEAGUES,CLUB_NAMES,inbox),daemon=True)\n                 for source in (*fontes.MATCH_READERS,"espn_lances"))'
     patches = [
+        ('    fontes.setup(db)\n', '    fontes.setup(db)\n    import recibos\n    recibos.setup(db)\n'),
+        ('        info = self.call("getChat", chat_id=chat)\n',
+         '        info = self.call("getChat", chat_id=chat)\n        self.channel_info = info\n'),
+        ('    inbox=queue.Queue(maxsize=512)\n',
+         '    inbox=queue.Queue(maxsize=512)\n    canal_publico.start(path,tg,chat,inbox)\n'),
+        ('def deliver(db, tg, chat):\n', 'def deliver(db, tg, chat):\n    import recibos\n'),
+        ('(table,row["id"],int(time.time())))\n        posted_at = None',
+         '(table,row["id"],int(time.time())))\n                recibos.remember(db,table,row["id"],text)\n        posted_at = None'),
+        ('if kind in ("live","detail","push","names","decisions","external"):',
+         'if kind in ("live","detail","push","names","decisions","external","receipt_ready"):'),
         ("    from tempo_real import MatchStream\n",
          "    from tempo_real import MatchStream\n"
-         "    import site_queue\n    import premier\n"
+         "    import site_queue\n    import premier\n    import canal_publico\n"
          "    with db:\n        site_queue.setup(db)\n"
          '    premier.start(path, os.environ["GOAL_API_KEY"])\n'),
         (before, 'threading.Thread(target=site_queue.forward,args=(path,inbox),daemon=True)'),

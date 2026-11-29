@@ -6,6 +6,8 @@ O serviço `sites` acompanha ge, ESPN, Terra e SBT Sports e o feed de lances da 
 
 A marcação explícita de pênalti pode gerar um aviso assim que a fonte a publicar, mesmo que a cobrança depois seja defendida. A tentativa de cobrança, o gol de pênalti e uma decisão de VAR ainda em análise não geram uma nova marcação. Se a primeira atualização disponível já trouxer a cobrança, a janela do aviso ao vivo pode ter terminado.
 
+Se o Telegram interromper o envio de um gol antes de retornar o ID, o remetente confere o histórico público do canal. Uma publicação identificada recebe o recibo correspondente. Quando o histórico comprova que o gol ficou sem publicação, ele volta à fila mesmo que nenhuma outra partida tenha marcado. Se a consulta for inconclusiva, o bot tenta conferir novamente.
+
 ## Implantação no servidor do bot
 
 A base deste complemento é a imagem local `nione-goalbot:recibos-20261129`, que contém os leitores, as regras e o formatador em uso. Execute os comandos neste diretório, no host que tem essa imagem e os volumes `nione_config` e `nione_estado`. Antes da troca, compile a imagem e confirme o destino já configurado. A compilação valida a compatibilidade do código da imagem.
