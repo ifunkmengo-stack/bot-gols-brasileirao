@@ -28,3 +28,28 @@ class EspnLiveTests(unittest.TestCase):
             else:
                 self.assertEqual(fetch_summary(fetch)(url), "summary")
                 self.assertEqual(calls, [url, url + "&lang=en&region=us"])
+
+
+class PublicPageTests(unittest.TestCase):
+    def test_switch_to_public_commentary_on_consecutive_outages(self):
+        url = "https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/summary?event=401884724"
+        links = []
+        def fetch(link, *, timeout):
+            links.append(link)
+            if len(links) == 1:
+                raise TimeoutError()
+            if len(links) == 2:
+                raise HTTPError(link, 503, "Unavailable", {}, None)
+            return "page"
+        self.assertEqual(fetch_summary(fetch)(url), "page")
+        self.assertEqual(links[-1], "https://www.espn.com/soccer/commentary/_/gameId/401884724")
+
+    def test_distinct_awards_if_intervening_kick(self):
+        import sqlite3
+        from penalty_text import same_espn_award
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE penalty_outcomes(game,side,minute,second,is_goal)")
+            prior = [(39, 21)]
+            self.assertTrue(same_espn_award(db, "g", "home", 39, 24, prior))
+            db.execute("INSERT INTO penalty_outcomes VALUES('g','home',39,22,0)")
+            self.assertFalse(same_espn_award(db, "g", "home", 39, 24, prior))

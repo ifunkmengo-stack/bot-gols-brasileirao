@@ -33,3 +33,14 @@ def apply(source):
 if __name__ == "__main__":
     path = Path("/app/bot.py")
     path.write_text(apply(path.read_text(encoding="utf-8")), encoding="utf-8")
+    path = Path("/app/lances.py")
+    src = path.read_text(encoding="utf-8")
+    old = "same = any(m == when and (s < 0 or second is None or s == second) for m,s in known)"
+    if src.count(old) != 1:
+        raise ValueError("Leitor de marcações incompatível")
+    src = src.replace(old, old + """
+                    if not same and source == "espn":
+                        from penalty_text import same_espn_award
+                        same = same_espn_award(db, f["id"], side, when, second, known)""")
+    ast.parse(src)
+    path.write_text(src, encoding="utf-8")

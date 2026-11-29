@@ -1,7 +1,9 @@
 """Clock and feed handling for the ESPN site and its independent play-by-play."""
 import json
 import re
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+
+import espn_page
 from urllib.parse import urlsplit
 
 
@@ -16,9 +18,14 @@ def use_added_time(play):
 
 def read_summary(reader):
     def adjusted(page, ref):
+        if page.lstrip().startswith("<"):
+            return espn_page.parse(page, ref)
         data = json.loads(page)
         for event in data.get("commentary") or ():
-            use_added_time(event.get("play") or {})
+            play = event.get("play") or {}
+            if (play.get("type") or {}).get("text") == "Penalty - Scored":
+                play["scoringPlay"] = True
+            use_added_time(play)
         for play in data.get("keyEvents") or ():
             use_added_time(play)
         return reader(json.dumps(data), ref)
@@ -36,13 +43,25 @@ def read_plays(reader):
 
 def fetch_summary(fetch):
     def read(url, *, timeout=6):
-        try:
+        parts = urlsplit(url)
+        fixture = re.fullmatch(r"event=(\d+)", parts.query)
+        if parts.hostname != "site.api.espn.com" or not parts.path.endswith("/summary") or not fixture:
             return fetch(url, timeout=timeout)
+        for link in (url, url + "&lang=en&region=us"):
+            try:
+                return fetch(link, timeout=timeout)
+            except HTTPError as exc:
+                if exc.code not in (502, 503, 504) or (exc.headers or {}).get("Retry-After"):
+                    raise
+            except (TimeoutError, URLError):
+                pass
+        try:
+            return fetch("https://www.espn.com/soccer/commentary/_/gameId/" + fixture[1], timeout=timeout)
         except HTTPError as exc:
-            parts = urlsplit(url)
-            if (exc.code not in (502, 503, 504) or (exc.headers or {}).get("Retry-After")
-                    or parts.hostname != "site.api.espn.com" or not parts.path.endswith("/summary")
-                    or not re.fullmatch(r"event=\d+", parts.query)):
+            if exc.code not in (404, 410, 500, 502, 503, 504) or (exc.headers or {}).get("Retry-After"):
                 raise
-        return fetch(url + "&lang=en&region=us", timeout=timeout)
+        except (TimeoutError, URLError):
+            pass
+        # An unavailable mirror does not invalidate the match's verified ESPN ID.
+        raise HTTPError(url, 503, "Narração temporariamente indisponível", {}, None)
     return read

@@ -30,3 +30,24 @@ def adapt(reader):
     def read(text, teams, defending=None):
         return reader(canonical_award(text), teams, defending)
     return read
+
+
+def same_espn_award(db, game, side, minute, second, known):
+    """A foul and its VAR confirmation may carry different clocks for one award."""
+    if second is None:
+        return False
+    current = minute * 60 + second
+    for m, s in known:
+        if s < 0:
+            continue
+        low, high = sorted((60 * m + s, current))
+        if high - low > 65:
+            continue
+        # A kick or reversal between these reports allows a distinct new penalty.
+        settled = db.execute("""SELECT 1 FROM penalty_outcomes WHERE game=? AND side=?
+            AND ((second>=0 AND minute*60+second BETWEEN ? AND ?)
+              OR (second<0 AND minute BETWEEN ? AND ?)) LIMIT 1""",
+            (game, side, low, high, low//60, high//60)).fetchone()
+        if not settled:
+            return True
+    return False
