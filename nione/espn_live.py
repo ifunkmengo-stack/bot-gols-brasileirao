@@ -2,9 +2,9 @@
 import json
 import re
 from urllib.error import HTTPError, URLError
-
-import espn_page
 from urllib.parse import urlsplit
+
+from espn_commentary import add_commentary_events
 
 
 def use_added_time(play):
@@ -16,10 +16,15 @@ def use_added_time(play):
         clock["value"] = (int(extra[1]) + int(extra[2])) * 60
 
 
+def commentary_url(fixture_id):
+    if not isinstance(fixture_id, str) or not re.fullmatch(r"[0-9]+", fixture_id):
+        raise ValueError("Partida ESPN inválida para a narração")
+    return "https://www.espn.com/soccer/commentary/_/gameId/" + fixture_id
+
+
 def read_summary(reader):
     def adjusted(page, ref):
-        if page.lstrip().startswith("<"):
-            return espn_page.parse(page, ref)
+        import fontes
         data = json.loads(page)
         for event in data.get("commentary") or ():
             play = event.get("play") or {}
@@ -28,7 +33,9 @@ def read_summary(reader):
             use_added_time(play)
         for play in data.get("keyEvents") or ():
             use_added_time(play)
-        return reader(json.dumps(data), ref)
+        detail = reader(json.dumps(data), ref)
+        detail["penalty_clock_basis"] = "display"
+        return add_commentary_events(data, ref, detail, fontes.espn_penalty)
     return adjusted
 
 
@@ -55,13 +62,6 @@ def fetch_summary(fetch):
                     raise
             except (TimeoutError, URLError):
                 pass
-        try:
-            return fetch("https://www.espn.com/soccer/commentary/_/gameId/" + fixture[1], timeout=timeout)
-        except HTTPError as exc:
-            if exc.code not in (404, 410, 500, 502, 503, 504) or (exc.headers or {}).get("Retry-After"):
-                raise
-        except (TimeoutError, URLError):
-            pass
-        # An unavailable mirror does not invalidate the match's verified ESPN ID.
-        raise HTTPError(url, 503, "Narração temporariamente indisponível", {}, None)
+        # Keep the verified fixture on a transient JSON outage; HTML runs separately.
+        raise HTTPError(url, 503, "Resumo temporariamente indisponível", {}, None)
     return read

@@ -4,7 +4,15 @@ O serviço `gols` usa o WebSocket e a API REST da GOAL API para gols e assistên
 
 O serviço `sites` acompanha ge, ESPN, Terra e SBT Sports e o feed de lances da ESPN. Cada combinação de site e partida tem sua própria consulta. A cadência de dez segundos e o tratamento de expulsões e impedimentos vêm dos leitores da imagem do bot. Os coletores entregam os lances ao banco compartilhado. O serviço de gols mantém o único remetente do Telegram, dá prioridade às marcações de pênalti ainda pendentes e verifica os recibos de entrega. O coletor de sites funciona sem a chave da GOAL API e sem o token do canal.
 
+A página de narração da ESPN é consultada em paralelo ao resumo e ao feed de lances. A primeira observação de cada marcação registra a fonte, o horário da leitura, o relógio do lance e o placar. Na Bundesliga, o coletor também confere a narração oficial da liga.
+
 A marcação explícita de pênalti pode gerar um aviso assim que a fonte a publicar, mesmo que a cobrança depois seja defendida. A tentativa de cobrança, o gol de pênalti e uma decisão de VAR ainda em análise não geram uma nova marcação. Se a primeira atualização disponível já trouxer a cobrança, a janela do aviso ao vivo pode ter terminado.
+
+Com partidas em andamento e o WebSocket fora do ar, uma consulta conjunta verifica os jogos selecionados. As tentativas adicionais dependem do saldo diário da GOAL API. A agenda da Premier League é verificada a cada duas horas e também aproveita partidas já presentes no feed.
+
+Se o emissor de tokens temporários da GOAL API falhar, o serviço pode autenticar sua conexão ao vivo pelo método de servidor da própria GOAL API.
+
+Gols novos e marcações pendentes têm prioridade sobre a edição de legendas. Se uma edição falhar temporariamente, o remetente pode atender o próximo gol enquanto aguarda a nova tentativa de edição. O banco registra a primeira leitura de um gol, a primeira tentativa de envio e o horário retornado pelo Telegram.
 
 Se o Telegram interromper o envio de um gol antes de retornar o ID, o remetente confere o histórico público do canal. Uma publicação identificada recebe o recibo correspondente. Quando o histórico comprova que o gol ficou sem publicação, ele volta à fila mesmo que nenhuma outra partida tenha marcado. Se a consulta for inconclusiva, o bot tenta conferir novamente.
 

@@ -10,10 +10,25 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from penalty_text import canonical_award
-from site_queue import SiteInbox, setup, take
+from site_queue import SiteInbox, record_first_penalties, setup, take
 
 
 class PenaltyTests(unittest.TestCase):
+    def test_first_observation_preserves_original_score_for_each_site(self):
+        with sqlite3.connect(":memory:") as db:
+            setup(db)
+            award = dict(type="PENALTY_AWARDED", side="away", time="48:56", createdAt="2026-11-29T15:39:22Z")
+            kick = dict(type="SCORE_CONFIRMED", side="away", time="52:24")
+            active = dict(score=(2, 0), playing=True, events=[award])
+            settled = dict(score=(2, 1), playing=True, events=[award, kick])
+            record_first_penalties(db, "game", 1, "espn", settled, 200)
+            record_first_penalties(db, "game", 1, "espn", active, 100)
+            record_first_penalties(db, "game", 1, "espn", settled, 300)
+            record_first_penalties(db, "game", 1, "bundesliga", settled, 310)
+            self.assertEqual(list(db.execute("""SELECT source,first_seen,away_score,resolved_on_arrival
+                             FROM site_penalty_observations ORDER BY first_seen""")),
+                             [("espn", 100, 0, 0), ("bundesliga", 310, 1, 1)])
+
     def test_explicit_award(self):
         for raw, expected in [
             ("Penalty awarded to Marseille.", "Marseille"),
@@ -119,9 +134,21 @@ class PremierTests(unittest.TestCase):
                 return []
         self.assertEqual(premier.sync(db, API(), int(now.timestamp())), ["palace-hull"])
         self.assertEqual(premier.sync(db, API(), int(now.timestamp())), [])
-        self.assertEqual(seeds, ["palace-hull"])
+        late = dict(fixture, id="outra-premier", homeTeamName="Arsenal", awayTeamName="Manchester City")
+        self.assertEqual(premier.from_live(db, [fixture, late, dict(late, id="fora", leagueId="cup")],
+                                          int(now.timestamp())), {"outra-premier"})
+        self.assertEqual(premier.from_live(db, [late], int(now.timestamp())), set())
+        self.assertEqual(seeds, ["palace-hull", "outra-premier"])
         self.assertEqual({r[0] for r in db.execute("SELECT game FROM selected_games")},
-                         {"auxerre-marseille","palace-hull"})
+                         {"auxerre-marseille","palace-hull","outra-premier"})
+        self.assertEqual(premier.next_sync(int(now.timestamp()),0), int(now.timestamp())+7200)
+        local_end = datetime(2026,11,29,23,50,tzinfo=selecao.BRASILIA)
+        self.assertEqual(premier.next_sync(int(local_end.timestamp()),0)-int(local_end.timestamp()),600)
+        for failures, expected in ((0,60),(1,120),(20,7200)):
+            self.assertEqual(premier.next_sync(500,failures,RuntimeError()),500+expected)
+        error = RuntimeError()
+        error.code, error.retry = 429, 12000
+        self.assertEqual(premier.next_sync(500,0,error),12500)
         db.close()
 
 

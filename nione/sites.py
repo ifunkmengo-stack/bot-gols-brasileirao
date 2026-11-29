@@ -7,6 +7,8 @@ import threading
 import time
 
 import bot
+import bundesliga_lances
+import espn_page
 import fontes
 from site_queue import SiteInbox, setup
 from penalty_text import adapt
@@ -50,7 +52,9 @@ def main():
         fontes.espn_penalty = adapt(fontes.espn_penalty)
         fontes.fetch = fetch_summary(fontes.fetch)
         fontes.MATCH_READERS["espn"] = read_summary(fontes.MATCH_READERS["espn"])
+        fontes.MATCH_READERS["espn_pagina"] = espn_page.parse
         fontes.espn_play_page = read_plays(fontes.espn_play_page)
+        bundesliga_lances.install(fontes)
         jobs = {}
         while True:
             live = {(r[0], r[1]) for r in all_selected(db, int(time.time()))}

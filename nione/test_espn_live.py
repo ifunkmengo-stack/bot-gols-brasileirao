@@ -1,7 +1,7 @@
 import unittest
 from urllib.error import HTTPError
 
-from espn_live import fetch_summary, use_added_time
+from espn_live import commentary_url, fetch_summary, use_added_time
 
 
 class EspnLiveTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class EspnLiveTests(unittest.TestCase):
 
 
 class PublicPageTests(unittest.TestCase):
-    def test_switch_to_public_commentary_on_consecutive_outages(self):
+    def test_json_outage_leaves_public_commentary_to_its_own_reader(self):
         url = "https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/summary?event=401884724"
         links = []
         def fetch(link, *, timeout):
@@ -41,8 +41,15 @@ class PublicPageTests(unittest.TestCase):
             if len(links) == 2:
                 raise HTTPError(link, 503, "Unavailable", {}, None)
             return "page"
-        self.assertEqual(fetch_summary(fetch)(url), "page")
-        self.assertEqual(links[-1], "https://www.espn.com/soccer/commentary/_/gameId/401884724")
+        with self.assertRaises(HTTPError) as error:
+            fetch_summary(fetch)(url)
+        self.assertEqual(error.exception.code, 503)
+        self.assertEqual(links, [url, url + "&lang=en&region=us"])
+        self.assertEqual(commentary_url("401884724"),
+                         "https://www.espn.com/soccer/commentary/_/gameId/401884724")
+        for bad_id in ("", None, "401/other", "foo?event=401"):
+            with self.assertRaises(ValueError):
+                commentary_url(bad_id)
 
     def test_distinct_awards_if_intervening_kick(self):
         import sqlite3

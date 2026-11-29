@@ -80,18 +80,54 @@ def sync(db, api, now):
     return added
 
 
+def from_live(db, fixtures, now):
+    day = datetime.fromtimestamp(now, selecao.BRASILIA).date()
+    known = {r[0] for r in db.execute("SELECT game FROM selected_games WHERE day=?", (day.isoformat(),))}
+    added = set()
+    for f in fixtures:
+        if (f.get("leagueId") == LEAGUE and f.get("id") and f["id"] not in known
+                and f.get("matchStatus") == "LIVE" and f.get("kickoffUtc")
+                and all(str(f.get(k)).isdigit() for k in ("homeTeamScore", "awayTeamScore"))
+                and selecao.start(f).timestamp() <= now and add_one(db, f, day, now)):
+            added.add(f["id"])
+            known.add(f["id"])
+    return added
+
+
+def next_sync(now, failures, exc=None):
+    if exc is not None:
+        delay = min(7200, 60 * 2 ** min(7, failures))
+        code = getattr(exc, "code", None)
+        if code in (401, 403, 429):
+            delay = max(delay, 900)
+        return now + max(delay, int(getattr(exc, "retry", 0) or 0))
+    local = datetime.fromtimestamp(now, selecao.BRASILIA)
+    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), selecao.BRASILIA)
+    return min(now + 7200, int(midnight.timestamp()))
+
+
 def run(path, api):
     with sqlite3.connect(path, timeout=15) as db:
         db.row_factory = sqlite3.Row
+        failures = 0
         while True:
+            now = int(time.time())
+            saved = db.execute("SELECT value FROM meta WHERE key='premier_next_sync'").fetchone()
+            if saved and int(saved[0]) > now:
+                time.sleep(int(saved[0]) - now)
+                continue
             try:
-                sync(db, api, int(time.time()))
-                delay = 900
+                sync(db, api, now)
             except Exception as exc:
-                delay = max(60, int(getattr(exc, "retry", 0)))
+                due = next_sync(now, failures, exc)
+                failures += 1
                 LOG.warning("Consulta da agenda falhou (%s). Nova tentativa em %ss.",
-                            type(exc).__name__, delay)
-            time.sleep(delay)
+                            type(exc).__name__, due - now)
+            else:
+                failures = 0
+                due = next_sync(now, 0)
+            with db:
+                db.execute("INSERT OR REPLACE INTO meta VALUES('premier_next_sync',?)", (str(due),))
 
 
 def start(path, key):
