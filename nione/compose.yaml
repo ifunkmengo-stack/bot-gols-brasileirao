@@ -16,6 +16,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Informe o destino que ja esta em uso}
+      NIONE_LANCES: ${NIONE_LANCES:-0}
       SSL_CERT_FILE: /run/ca-do-ambiente.pem
       HTTPS_PROXY:
       HTTP_PROXY:
@@ -29,6 +30,7 @@ services:
       - /etc/hosts:/etc/hosts:ro
       - /etc/ssl/certs/ca-certificates.crt:/run/ca-do-ambiente.pem:ro
   sites:
+    profiles: [lances]
     image: nione-gols-e-sites:local
     entrypoint: [python, /app/sites.py]
     container_name: nione-lances-sites

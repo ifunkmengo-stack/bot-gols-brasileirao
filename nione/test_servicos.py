@@ -85,11 +85,15 @@ class IsolamentoTests(unittest.TestCase):
             if inbox.game == "hull":
                 blocked.set()
                 release.wait(3)
-            observed[inbox.game] = sites.only_this_match(None, 0)
+            with sqlite3.connect(":memory:") as db:
+                db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)")
+                db.execute("INSERT INTO meta VALUES('site_mode','active')")
+                observed[inbox.game] = sites.only_this_match(db, 0)
         fontes.worker = reader
         bot = ModuleType("bot")
         bot.LEAGUES, bot.CLUB_NAMES = {}, {}
         with patch.dict(sys.modules, {"bot": bot, "fontes": fontes}):
+            sys.modules.pop("sites", None)
             sites = importlib.import_module("sites")
         with ThreadPoolExecutor(2) as pool:
             slow = pool.submit(sites.collect, "unused", "espn", ("hull", 20))

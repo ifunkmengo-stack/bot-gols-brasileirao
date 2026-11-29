@@ -6,13 +6,16 @@ import re
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 LOG = logging.getLogger("gols.recibos")
+READ_ERRORS = (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError)
 GRACE = 45
 MAX_AGE = 45
 TAIL_INTERVAL = 90
@@ -103,6 +106,9 @@ def setup(db):
         db.execute(f"""CREATE TABLE IF NOT EXISTS {checks}(
             event INTEGER PRIMARY KEY, text TEXT, attempted_at INTEGER,
             next_check INTEGER NOT NULL DEFAULT 0, checks INTEGER NOT NULL DEFAULT 0)""")
+        # Older releases deferred individual public checks for up to five minutes.
+        # Preserve the recorded send and proof, only bound its next read on restart.
+        db.execute(f"UPDATE {checks} SET next_check=unixepoch()+30 WHERE next_check>unixepoch()+30")
         db.execute(f"""CREATE TABLE IF NOT EXISTS {tails}(
             event INTEGER PRIMARY KEY, attempted_at INTEGER NOT NULL, anchor INTEGER NOT NULL,
             last_msg INTEGER NOT NULL, first_seen INTEGER NOT NULL, second_seen INTEGER)""")
@@ -127,7 +133,10 @@ def remember(db, table, event, text):
     db.execute(f"DELETE FROM {tails} WHERE event=? AND second_seen IS NULL", (event,))
     db.execute(f"""INSERT INTO {checks}(event,text,attempted_at)
         SELECT event,?,attempted_at FROM send_attempts WHERE kind=? AND event=?
-        ON CONFLICT(event) DO UPDATE SET text=excluded.text, attempted_at=excluded.attempted_at""",
+        ON CONFLICT(event) DO UPDATE SET text=excluded.text,
+            checks=CASE WHEN attempted_at=excluded.attempted_at THEN checks ELSE 0 END,
+            next_check=CASE WHEN attempted_at=excluded.attempted_at THEN next_check ELSE 0 END,
+            attempted_at=excluded.attempted_at""",
         (text, table, event))
 
 
@@ -189,6 +198,15 @@ def pending_rows():
 PENDING = pending_rows()
 
 
+def exact_posts(page, chat, row, known):
+    if not row["text"]:
+        return {}
+    return {i: posted for i, (text, posted) in page.posts.items()
+            if i > row["anchor"] and i not in known and text == row["text"]
+            and posted and row["attempted_at"]-2 <= posted <= row["attempted_at"]+GRACE
+            and str(chat) == "-100" + str(page.peers.get(i))}
+
+
 def evidence(username, chat, row, known, read=fetch):
     anchor, attempted = row["anchor"], row["attempted_at"]
     if not known.get(anchor):
@@ -200,19 +218,14 @@ def evidence(username, chat, row, known, read=fetch):
             or not posts[anchor][1] or observed < attempted + GRACE):
         return None
     def exact_post(page):
-        if not row["text"]:
-            return None
-        matches = [i for i, (text, posted) in page.posts.items()
-                   if i > anchor and i not in known and text == row["text"]
-                   and posted and attempted-2 <= posted <= attempted+GRACE
-                   and str(chat) == "-100" + str(page.peers.get(i))]
-        return matches[0] if len(matches) == 1 else None
+        matches = exact_posts(page, chat, row, known)
+        return next(iter(matches)) if len(matches) == 1 else None
 
     # A matching public post is positive evidence even if the latest view or
     # the embed for a later ID is still behind it.
     msg = exact_post(window)
     if msg is not None:
-        return ("found", msg)
+        return ("found", msg, window.posts[msg][1])
     last = anchor
     while last + 1 in posts:
         last += 1
@@ -227,20 +240,94 @@ def evidence(username, chat, row, known, read=fetch):
     latest, seen = read(f"s/{username}", username)
     msg = exact_post(latest)
     if msg is not None:
-        return ("found", msg)
+        return ("found", msg, latest.posts[msg][1])
     if (not latest.posts or max(latest.posts) != last or latest.posts[last] != posts[last]
             or str(chat) != "-100" + str(latest.peers.get(last))):
         return None
     probe, probed = read(f"{username}/{last+1}?embed=1", username)
     msg = exact_post(probe)
     if msg == last+1:
-        return ("found", msg)
+        return ("found", msg, probe.posts[msg][1])
     times = (observed, seen, probed)
     if (last < max(known) or probe.posts
             or {e.strip() for e in probe.errors if e.strip()} != {"Post not found"}
             or min(times) < attempted + GRACE or max(times)-min(times) > MAX_AGE):
         return None
     return ("tail", (last, min(times), max(times)))
+
+
+def retry_delay(exc, now):
+    if not isinstance(exc, HTTPError):
+        return 0
+    headers = exc.headers or {}
+    raw = headers.get("Retry-After")
+    try:
+        delay = int(raw)
+    except (ValueError, TypeError):
+        try:
+            delay = int(parsedate_to_datetime(raw).timestamp() - now + 1)
+        except (ValueError, TypeError, OverflowError):
+            delay = 0
+    return max(60 if exc.code == 429 and delay <= 0 else 0, delay)
+
+
+def public_evidence(username, chat, row, known, read=fetch):
+    if not known.get(row["anchor"]):
+        return None
+    anchor = row["anchor"]
+    window = f"s/{username}?after={anchor-1}"
+    latest = f"s/{username}"
+    centered = f"s/{username}/{anchor}"
+    embed = f"{username}/{anchor+1}?embed=1"
+    pages, errors = {}, {}
+    # An unavailable history view must not hide an exact post available in a
+    # different public view of the same numeric Telegram channel.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = {path: pool.submit(read, path, username)
+                   for path in (window, latest, centered, embed)}
+        for path, future in pending.items():
+            try:
+                pages[path] = future.result()
+            except READ_ERRORS as exc:
+                errors[path] = exc
+    pauses = [exc for exc in errors.values() if retry_delay(exc, time.time())]
+    if pauses:
+        raise max(pauses, key=lambda exc: retry_delay(exc, time.time()))
+    matches = {}
+    for page, _ in pages.values():
+        matches.update(exact_posts(page, chat, row, known))
+    if matches:
+        if len(matches) == 1:
+            msg, posted = next(iter(matches.items()))
+            return "found", msg, posted
+        return None
+
+    def lookup(path, channel):
+        if path in pages:
+            return pages[path]
+        if path in errors:
+            raise errors[path]
+        return read(path, channel)
+
+    # The anchored history and independently requested latest view can certify
+    # the channel tail. A centered history is also anchored; never substitute
+    # a single page for both views. The probe for the next ID stays mandatory.
+    primary = next((path for path in (window, centered, latest) if path in pages
+                    and anchor in pages[path][0].posts and pages[path][0].posts[anchor][0] == known[anchor].strip()
+                    and str(chat) == "-100" + str(pages[path][0].peers.get(anchor))), window)
+
+    def view(path, channel):
+        if path == window:
+            return lookup(primary, channel)
+        if path == latest and primary == latest:
+            raise errors.get(window) or ValueError("Histórico independente indisponível")
+        return lookup(path, channel)
+    decision = evidence(username, chat, row, known, view)
+    if decision and decision[0] == "tail":
+        last = decision[1][0]
+        if any(mid > last for page, _ in pages.values() for mid in page.posts):
+            return None
+    return decision
 
 
 def repeated_tail(db, row, sample):
@@ -263,29 +350,38 @@ def repeated_tail(db, row, sample):
     return True
 
 
-def reconcile_one(db, username, chat, read=fetch, now=None):
+def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=True):
     clock_fixed = now is not None
     now = int(time.time()) if now is None else now
     destination = db.execute("SELECT value FROM meta WHERE key='destination'").fetchone()
     if not destination or str(chat) != destination[0]:
         return False
-    row = db.execute(PENDING + """ AND attempted_at<=? AND next_check<=?
+    cooldown = db.execute("SELECT value FROM meta WHERE key='public_reads_resume'").fetchone()
+    if cooldown and int(cooldown[0]) > now:
+        return False
+    eligible = PENDING if include_incidents else PENDING + " AND kind='goals'"
+    row = db.execute(eligible + """ AND attempted_at<=? AND next_check<=?
         ORDER BY next_check,attempted_at LIMIT 1""", (now-GRACE, now)).fetchone()
     if not row:
         return False
     table = row["kind"]
     checks, tails = RECEIPTS[table]
     with db:
-        delay = min(300, 15 * 2 ** min(row["checks"], 5))
+        delay = 30 if row["checks"] else 15
         db.execute(f"""INSERT INTO {checks}(event,next_check,checks) VALUES(?,?,1)
             ON CONFLICT(event) DO UPDATE SET next_check=excluded.next_check, checks=checks+1""",
             (row["event"], now+delay))
     known = dict(db.execute("""SELECT msg,sent FROM goals WHERE msg>=?
         UNION ALL SELECT msg,sent FROM incidents WHERE msg>=?""", (row["anchor"], row["anchor"])))
     try:
-        decision = evidence(username, chat, row, known, read)
-    except (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError):
+        decision = (public_evidence(username, chat, row, known) if read is None
+                    else evidence(username, chat, row, known, read))
+    except READ_ERRORS as exc:
+        pause = retry_delay(exc, now)
         with db:
+            if pause:
+                db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('public_reads_resume',?)",
+                           (str(now + pause),))
             db.execute(f"""DELETE FROM {tails} WHERE event=? AND attempted_at=?
                 AND anchor=?""", (row["event"], row["attempted_at"], row["anchor"]))
         raise
@@ -298,7 +394,7 @@ def reconcile_one(db, username, chat, read=fetch, now=None):
         if decision is None:
             db.execute(f"DELETE FROM {tails} WHERE event=?", (row["event"],))
             return False
-        kind, msg = decision
+        kind, msg = decision[:2]
         if kind == "tail":
             # A newer receipt can arrive between the public read and this transaction.
             last = msg[0]
@@ -307,6 +403,9 @@ def reconcile_one(db, username, chat, read=fetch, now=None):
                 db.execute(f"DELETE FROM {tails} WHERE event=?", (row["event"],))
                 return False
             if not repeated_tail(db, row, msg):
+                db.execute(f"""UPDATE {checks} SET next_check=min(next_check,
+                    (SELECT first_seen+? FROM {tails} WHERE event=?)) WHERE event=?""",
+                    (TAIL_INTERVAL, row["event"], row["event"]))
                 return False
             kind, msg = "absent", None
         else:
@@ -328,12 +427,16 @@ def reconcile_one(db, username, chat, read=fetch, now=None):
                 db.execute("UPDATE penalty_receipt_state SET retry=1 WHERE event=?", (row["event"],))
         db.execute(f"UPDATE {table} SET uncertain=0,msg=?,sent=? WHERE id=?",
                    (msg, row["text"] if msg else None, row["event"]))
+        if msg is not None and table == "goals" and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_delivery_times'").fetchone():
+            db.execute("UPDATE goal_delivery_times SET telegram_date=? WHERE goal_id=?",
+                       (decision[2], row["event"]))
         db.execute("DELETE FROM send_attempts WHERE kind=? AND event=?", (table, row["event"]))
     LOG.info("Conferência pública de %s %s: %s, mensagem %s", table, row["event"], kind, msg)
     return True
 
 
-def start(path, chat_id, username, notify=None):
+def start(path, chat_id, username, notify=None, *, include_incidents=True):
     if not isinstance(username, str) or not CHANNEL.fullmatch(username):
         return None
 
@@ -344,10 +447,10 @@ def start(path, chat_id, username, notify=None):
                 setup(db)
             while True:
                 try:
-                    if reconcile_one(db, username, chat_id) and notify:
+                    if reconcile_one(db, username, chat_id, include_incidents=include_incidents) and notify:
                         notify()
                 except (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
-                    LOG.warning("Conferência do canal adiada (%s)", type(exc).__name__)
+                    LOG.warning("Conferência do canal adiada (%s, HTTP %s)", type(exc).__name__, getattr(exc, "code", None))
                 time.sleep(3)
 
     thread = threading.Thread(target=worker, name="recibos-canal", daemon=True)

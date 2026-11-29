@@ -16,6 +16,17 @@ def setup(db):
         PRIMARY KEY(game, added, source, side, match_clock))""")
 
 
+def configure_mode(db, enabled, now):
+    """On resumption, accept only new site events and leave old receipts intact."""
+    previous = db.execute("SELECT value FROM meta WHERE key='site_mode'").fetchone()
+    if enabled and previous and previous[0] == "paused":
+        db.execute("INSERT OR REPLACE INTO meta VALUES('sites_resumed_at',?)", (str(now),))
+        db.execute("""INSERT OR REPLACE INTO meta
+            SELECT 'site_incident_floor',cast(coalesce(max(id),0) AS TEXT) FROM incidents""")
+    db.execute("INSERT OR REPLACE INTO meta VALUES('site_mode',?)",
+               ("active" if enabled else "paused",))
+
+
 def record_first_penalties(db, game, added, source, data, checked):
     awards = [e for e in data["events"] if e["type"] == "PENALTY_AWARDED"]
     if not awards:

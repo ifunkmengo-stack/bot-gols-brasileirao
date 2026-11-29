@@ -23,8 +23,20 @@ class SelectionEnded(BaseException):
     """Stop this match's reader when its selection expires or changes."""
 
 
+def active_selection(db, now):
+    try:
+        mode = db.execute("SELECT value FROM meta WHERE key='site_mode'").fetchone()
+    except sqlite3.OperationalError as exc:
+        if str(exc) != "no such table: meta":
+            raise
+        return ()
+    if not mode or mode[0] != "active":
+        return ()
+    return all_selected(db, now)
+
+
 def only_this_match(db, now):
-    batch = [r for r in all_selected(db, now) if (r[0], r[1]) == context.match]
+    batch = [r for r in active_selection(db, now) if (r[0], r[1]) == context.match]
     if not batch:
         raise SelectionEnded
     return batch
@@ -57,7 +69,7 @@ def main():
         bundesliga_lances.install(fontes)
         jobs = {}
         while True:
-            live = {(r[0], r[1]) for r in all_selected(db, int(time.time()))}
+            live = {(r[0], r[1]) for r in active_selection(db, int(time.time()))}
             jobs = {key: thread for key, thread in jobs.items() if thread.is_alive()}
             for match in live:
                 for source in (*fontes.MATCH_READERS, "espn_lances"):

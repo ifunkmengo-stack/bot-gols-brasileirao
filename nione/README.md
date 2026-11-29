@@ -2,7 +2,9 @@
 
 O serviço `gols` usa o WebSocket e a API REST da GOAL API para gols e assistências. Ele também cadastra as partidas da Premier League inglesa da data de Brasília, inclusive jogos em andamento que acabaram de entrar na lista. A seleção manual das demais competições continua no volume `nione_estado`. Uma partida cadastrada em andamento começa com o placar oficial daquele momento.
 
-O serviço `sites` acompanha ge, ESPN, Terra e SBT Sports e o feed de lances da ESPN. Cada combinação de site e partida tem sua própria consulta. A cadência de dez segundos e o tratamento de expulsões e impedimentos vêm dos leitores da imagem do bot. Os coletores entregam os lances ao banco compartilhado. O serviço de gols mantém o único remetente do Telegram, dá prioridade às marcações de pênalti ainda pendentes e verifica os recibos de entrega. O coletor de sites funciona sem a chave da GOAL API e sem o token do canal.
+Por padrão, o remetente publica gols da GOAL API e atualiza o autor, a assistência e eventuais correções na mesma mensagem. As consultas e os avisos dos sites ficam pausados, inclusive ao cadastrar novas partidas.
+
+O serviço opcional `sites` acompanha ge, ESPN, Terra, SBT Sports e o feed de lances da ESPN. No modo com lances, os coletores consultam cada partida a cada dez segundos, gravam as observações no banco compartilhado e o remetente prioriza as marcações de pênalti ainda pendentes. Ao reativar, a fila de gols permanece íntegra e os novos avisos dos sites passam a valer a partir da retomada.
 
 A página de narração da ESPN é consultada em paralelo ao resumo e ao feed de lances. A primeira observação de cada marcação registra a fonte, o horário da leitura, o relógio do lance e o placar. Na Bundesliga, o coletor também confere a narração oficial da liga.
 
@@ -33,7 +35,9 @@ docker stop nione-alertas-telegram
 docker rename nione-alertas-telegram nione-alertas-anterior
 docker compose up -d
 docker compose ps
-docker compose logs --tail 60 gols sites
+docker compose logs --tail 60 gols
 ```
+
+Para retomar o modo com lances, execute `NIONE_LANCES=1 docker compose --profile lances up -d`. Para voltar ao modo só gols, execute `docker compose --profile lances stop sites` e `NIONE_LANCES=0 docker compose up -d gols`.
 
 Se a implantação falhar, execute `docker compose down`, recoloque o nome `nione-alertas-telegram` no contêiner anterior e inicie-o. Para testes locais da fila, dos textos de marcação e do cadastro do Hull City, execute `python3 -m unittest -v` neste diretório. Os testes simulam as entradas e não publicam no canal.

@@ -9,7 +9,7 @@ import recibos
 LOG = logging.getLogger("gols")
 
 
-def start(path, telegram, chat, inbox):
+def start(path, telegram, chat, inbox, *, include_incidents=True):
     def bind():
         import bot
         with sqlite3.connect(path, timeout=15) as db:
@@ -36,6 +36,7 @@ def start(path, telegram, chat, inbox):
         with sqlite3.connect(path, timeout=15) as db:
             db.execute("INSERT OR REPLACE INTO meta VALUES('public_channel',?)", (username,))
         if username:
-            recibos.start(path, chat, username, notify=lambda: inbox.put(("receipt_ready", None)))
+            recibos.start(path, chat, username, notify=lambda: inbox.put(("receipt_ready", None)),
+                          include_incidents=include_incidents)
             LOG.info("Conferência de entregas habilitada para @%s.", username)
     threading.Thread(target=bind, daemon=True, name="vinculo-canal").start()

@@ -17,6 +17,18 @@ def changed(source, patches):
 def apply(source):
     before = '*(threading.Thread(target=fontes.worker,args=(path,source,LEAGUES,CLUB_NAMES,inbox),daemon=True)\n                 for source in (*fontes.MATCH_READERS,"espn_lances"))'
     patches = [
+        ('LOG = logging.getLogger("gols")', 'LOG = logging.getLogger("gols")\n'
+         'LANCES_ATIVOS = os.environ.get("NIONE_LANCES", "0") == "1"'),
+        ('    alerts = db.execute("""SELECT i.*,m.league,m.home,m.away FROM selected_incidents i',
+         '    alerts = [] if not LANCES_ATIVOS else db.execute("""SELECT i.*,m.league,m.home,m.away FROM selected_incidents i'),
+        ('JOIN games m ON i.game=m.id WHERE NOT i.uncertain AND',
+         'JOIN games m ON i.game=m.id WHERE NOT i.uncertain AND (i.msg IS NOT NULL OR i.id >\n'
+         '        coalesce((SELECT cast(value AS INTEGER) FROM meta WHERE key=\'site_incident_floor\'),0)) AND'),
+        ('            counts = fontes.register_sources(db, args.selecionar, LEAGUES, CLUB_NAMES)\n'
+         '            print("Agendas conferidas:", ", ".join(f"{src} {counts.get(src, 0)}" for src in fontes.MATCH_READERS))',
+         '            if LANCES_ATIVOS:\n'
+         '                counts = fontes.register_sources(db, args.selecionar, LEAGUES, CLUB_NAMES)\n'
+         '                print("Agendas conferidas:", ", ".join(f"{src} {counts.get(src, 0)}" for src in fontes.MATCH_READERS))'),
         ('def ingest(db, fixture, now, started, live=True, stamp=0):',
          'def ingest(db, fixture, now, started, live=True, stamp=0, feed="rest"):\n    import tempo_gol'),
         ('    update_game(db,fixture,now,max(started,allowed["added"]),live,official)',
@@ -36,6 +48,7 @@ def apply(source):
          '            if posted_at and reconcile_receipts(db,msg,posted_at):'),
         ('        key = attempt["event"]\n        changed = db.execute(',
          '        key = attempt["event"]\n'
+         '        if table == "incidents" and not LANCES_ATIVOS:\n            continue\n'
          '        if table == "incidents" and db.execute("SELECT 1 FROM incidents WHERE id=? AND kind=?", (key, "penalty")).fetchone():\n'
          '            continue\n'
          '        changed = db.execute('),
@@ -43,7 +56,10 @@ def apply(source):
         ('        info = self.call("getChat", chat_id=chat)\n',
          '        info = self.call("getChat", chat_id=chat)\n        self.channel_info = info\n'),
         ('    inbox=queue.Queue(maxsize=512)\n',
-         '    inbox=queue.Queue(maxsize=512)\n    canal_publico.start(path,tg,chat,inbox)\n'),
+         '    inbox=queue.Queue(maxsize=512)\n'
+         '    with db:\n        site_queue.configure_mode(db,LANCES_ATIVOS,int(time.time()))\n'
+         '    LOG.info("Coleta e publicação de lances dos sites: %s.", "ativas" if LANCES_ATIVOS else "pausadas")\n'
+         '    canal_publico.start(path,tg,chat,inbox,include_incidents=LANCES_ATIVOS)\n'),
         ('def deliver(db, tg, chat):\n', 'def deliver(db, tg, chat):\n    import recibos\n    import tempo_gol\n'),
         ('(table,row["id"],int(time.time())))\n        posted_at = None',
          '(table,row["id"],int(time.time())))\n                recibos.remember(db,table,row["id"],text)\n                tempo_gol.sending(db,table,row["id"])\n        posted_at = None'),
@@ -55,7 +71,8 @@ def apply(source):
          '    premier.start(path, os.environ["GOAL_API_KEY"])\n'),
         ('threading.Thread(target=stream.run,daemon=True)',
          'threading.Thread(target=ws_recuperacao.run,args=(stream,os.environ["GOAL_API_KEY"]),daemon=True)'),
-        (before, 'threading.Thread(target=site_queue.forward,args=(path,inbox),daemon=True)'),
+        (before + ')', ')\n    if LANCES_ATIVOS:\n'
+         '        workers += (threading.Thread(target=site_queue.forward,args=(path,inbox),daemon=True),)'),
         ('        if kind is not None:\n            with db:\n                if kind=="live":',
          '        if kind is not None:\n            with db:\n'
          '                if kind=="site_row":\n'
@@ -96,6 +113,13 @@ if __name__ == "__main__":
         ('page = fetch(ref["url"])',
          'link = commentary_url(ref["id"]) if source == "espn_pagina" else ref["url"]\n'
          '                                page = fetch(link)'),
+        ('SELECT s.fixture,s.kickoff FROM selected_games s LEFT JOIN verified_results v',
+         'SELECT s.fixture,s.kickoff,coalesce((SELECT cast(value AS INTEGER) FROM meta '
+         'WHERE key=\'sites_resumed_at\'),0) FROM selected_games s LEFT JOIN verified_results v'),
+        ('if not row or now-checked>60:', 'if not row or now-checked>60 or checked < row[2]:'),
+        ('max(added,row["kickoff"]) <= created', 'max(added,row["kickoff"],row[2]) <= created'),
+        ('not added<=created<=now+15', 'not max(added,row[2])<=created<=now+15'),
+        ('max(added, now-lances.PENALTY_WINDOW) <= created', 'max(added, row[2], now-lances.PENALTY_WINDOW) <= created'),
         ('if exc.code not in (404,410,500,502,504):', 'if exc.code not in (404,410):'),
         ('if exc.code in (403,429) or (exc.code == 503 and delay):',
          'if exc.code in (403,429) or (exc.code >= 500 and delay):'),
