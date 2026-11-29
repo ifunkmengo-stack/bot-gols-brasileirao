@@ -25,6 +25,30 @@ class CoverageTests(unittest.TestCase):
         self.assertFalse(self.poll.reserve(self.db, self.api, 300, live=True))
         self.assertEqual(self.db.execute("SELECT count(*) FROM meta WHERE key LIKE 'goal_extra%'").fetchone()[0],0)
 
+    def test_partial_socket_keeps_aggregate_coverage_for_seven_live_fixtures(self):
+        self.db.execute("UPDATE meta SET value='1' WHERE key='ws_online'")
+        self.db.execute("INSERT INTO meta VALUES('ws_subscriptions','1')")
+        self.assertTrue(self.poll.reserve(self.db, self.api, 300, live=7))
+        self.assertFalse(self.poll.reserve(self.db, self.api, 319, live=7))
+        self.db.execute("UPDATE meta SET value='7' WHERE key='ws_subscriptions'")
+        self.assertFalse(self.poll.reserve(self.db, self.api, 320, live=7))
+        self.db.execute("UPDATE meta SET value='1' WHERE key='ws_subscriptions'")
+        self.api.remaining = 11
+        self.assertFalse(self.poll.reserve(self.db, self.api, 321, live=7))
+        self.assertFalse(self.poll.reserve(self.db, self.api, 322, live=0))
+
+    def test_extra_checks_respect_retry_after_even_after_restart(self):
+        self.db.execute("UPDATE meta SET value='1' WHERE key='ws_online'")
+        self.db.execute("INSERT INTO meta VALUES('ws_subscriptions','1')")
+        for code, retry, wait in [(503, 90, 90), (429, 120, 120), (429, 0, 300)]:
+            with self.subTest(code=code, retry=retry):
+                self.db.execute("DELETE FROM meta WHERE key LIKE 'goal_%'")
+                self.assertEqual(self.poll.delay_after_error(
+                    self.db, 1000.4, SimpleNamespace(code=code, retry=retry), 20), wait)
+                fresh = coverage.OutagePoll()
+                self.assertFalse(fresh.reserve(self.db, self.api, 1000 + wait, live=7))
+                self.assertTrue(fresh.reserve(self.db, self.api, 1001 + wait, live=7))
+
     def test_budget_and_interval_persist_until_reset(self):
         self.api.remaining = 47  # reserve 12 calls, then 2 extra probes are affordable
         self.assertTrue(self.poll.reserve(self.db, self.api, 100, True))

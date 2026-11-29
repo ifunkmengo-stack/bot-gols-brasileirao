@@ -1,5 +1,6 @@
 """Budget aggregate GOAL REST checks while the live socket is unavailable."""
 import json
+import math
 from datetime import datetime, timezone
 
 
@@ -16,11 +17,30 @@ class OutagePoll:
     def __init__(self):
         self.last_bulk = 0
 
+    def delay_after_error(self, db, now, error, poll_interval):
+        retry = max(0, int(getattr(error, "retry", 0) or 0))
+        limited = getattr(error, "code", None) == 429
+        if retry or limited:
+            wait = retry or 300
+            with db:
+                db.execute("""INSERT INTO meta(key,value) VALUES('goal_poll_retry_after',?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                    WHERE CAST(value AS INTEGER)<CAST(excluded.value AS INTEGER)""",
+                    (str(math.ceil(now + wait)),))
+            if limited:
+                return max(5, wait)
+        return max(poll_interval, retry)
+
     def reserve(self, db, api, now, live):
         if not live or now - self.last_bulk < 20:
             return False
-        status = dict(db.execute("SELECT key,value FROM meta WHERE key IN ('ws_online','ws_subscriptions')"))
-        if status.get("ws_online") == "1" and int(status.get("ws_subscriptions", 0)) > 0:
+        status = dict(db.execute("""SELECT key,value FROM meta
+            WHERE key IN ('ws_online','ws_subscriptions','goal_poll_retry_after')"""))
+        if now < int(status.get("goal_poll_retry_after", 0)):
+            return False
+        # The stream exposes a count, not the subscribed IDs. Fewer subscriptions
+        # than selected live fixtures proves that some fixtures lack push coverage.
+        if status.get("ws_online") == "1" and int(status.get("ws_subscriptions", 0)) >= live:
             return False
         # Spend at most 8% of the currently reported balance (24 calls maximum
         # per quota period). With no current headers, allow just one per UTC day.
@@ -113,17 +133,17 @@ def apply(source):
          'selection = cobertura_ao_vivo.pending(db, now, len(FINAL_CHECKS))'),
         ('            due = changed or now >= next_poll\n',
          '''            due = changed or now >= next_poll
-            live_window = any(r["verified"] is None and now-r["kickoff"] < 4*3600 for r in selection)
-            extra = not due and outage.reserve(db, api, now, live_window)
+            live_count = sum(1 for r in selection if r["verified"] is None and now-r["kickoff"] < 4*3600)
+            extra = not due and outage.reserve(db, api, now, live_count)
 '''),
         ('                if due:\n', '                if due or extra:\n'),
         ('                        rows = api.get("fixtures/live")\n                        if not isinstance(rows,list):',
-         '''                        if live_window:
+         '''                        if live_count:
                             outage.last_bulk = now
                             rows = api.get("fixtures/live")
                         else:
                             rows = None
-                        if live_window and not isinstance(rows,list):'''),
+                        if live_count and not isinstance(rows,list):'''),
         ('if isinstance(exc, ApiError) and exc.code in (401,403,429):',
          'if isinstance(exc, ApiError) and (exc.code in (401,403,429) or exc.retry):'),
         ('                    fixtures = [f for f in rows or () if f.get("id") in allowed]',
@@ -146,7 +166,7 @@ def apply(source):
                         continue
                     refresh_scores(db,api,inbox,active,now,next_detail)'''),
         ('delay = max(5, exc.retry or 300) if isinstance(exc,ApiError) and exc.code==429 else POLL',
-         'delay = max(5, exc.retry or 300) if isinstance(exc,ApiError) and exc.code==429 else max(POLL, getattr(exc,"retry",0))'),
+         'delay = outage.delay_after_error(db, time.time(), exc, POLL)'),
     ]
     begin, sep, tail = source.partition("def poll_feed(")
     worker, sep2, end = tail.partition("\ndef monitor(")
