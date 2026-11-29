@@ -282,7 +282,8 @@ def retry_delay(exc, now):
 SCORE_LINE = re.compile(r"(.{1,90}?)\s+(\d{1,2})\s*[x×:\-–]\s*(\d{1,2})\s+(.{1,90}?)", re.I)
 GOAL_HEADING = re.compile(r"^(?:gol\s+(?:do|da|de)\s+|gol!\s+)([^!\n]{1,90}?)\s*!?$", re.I)
 FLAG = re.compile(r"[\U0001f1e6-\U0001f1ff\U0001f3f4\U000e0000-\U000e007f\ufe0f⚽🚨]")
-BRAZIL_CLUB_STATES = {"vitoria": "ba", "santos": "sp", "flamengo": "rj", "coritiba": "pr"}
+BRAZIL_CLUB_STATES = {"vitoria": "ba", "santos": "sp", "flamengo": "rj", "coritiba": "pr",
+                     "gremio": "p", "bragantino": "sp"}
 
 
 def club_key(name):
@@ -535,7 +536,7 @@ def shared_goal_interval(username, chat, row, known, pages, lookup):
     # behind the latest view; require the same immutable IDs, timestamps and texts.
     def witnesses(ids):
         containing = sum(all(mid in page.posts for mid in ids) for page, _ in views.values())
-        centered = f"s/{username}/{ids[-1]}"
+        centered = (f"s/{username}?before={ids[-1]+1}" if len(ids) > 2 else f"s/{username}/{ids[-1]}")
         if containing == 1 and centered not in pages:
             # The anchor listing is limited to one page. Re-read the actual
             # boundary, not the much older anchor, on busy shared channels.
@@ -583,6 +584,44 @@ def shared_goal_interval(username, chat, row, known, pages, lookup):
                 for page, _ in pages.values() for _, posted in page.posts.values()):
             return ("absent", None)
         return None
+    # The interval can include receipts belonging to other real events.
+    # Require two agreeing views and a recorded receipt for every interior ID.
+    for page, seen in tuple(views.values()):
+        for left in sorted(page.posts):
+            if left < anchor:
+                continue
+            slot = verified(page, left, seen)
+            if not slot or slot[1] >= before:
+                continue
+            right = left + 1
+            while right in known:
+                slot = verified(page, right, seen)
+                if not slot or not before <= slot[1] <= after:
+                    break
+                right += 1
+            if right > left + 1 and right > max(page.posts) and right - left < 20:
+                path = f"s/{username}?after={left-1}"
+                if path not in views:
+                    try:
+                        forward, observed = lookup(path, username)
+                    except READ_ERRORS as exc:
+                        if retry_delay(exc, time.time()):
+                            raise
+                    else:
+                        if observed >= after:
+                            views[path] = pages[path] = (forward, observed)
+                            page, seen = forward, observed
+                            while right in known:
+                                slot = verified(page, right, seen)
+                                if not slot or not before <= slot[1] <= after:
+                                    break
+                                right += 1
+            end = verified(page, right, seen)
+            if right > left + 1 and end and end[1] > after:
+                ids = tuple(range(left, right + 1))
+                proof = witnesses(ids)
+                if proof and not new_matching_caption():
+                    return ("absent", None)
     if candidates or latest not in views:
         return None
 
@@ -708,6 +747,21 @@ def repeated_tail(db, row, sample):
     return True
 
 
+def companion_receipts(chat, anchor):
+    """Read acknowledged posts from the independent event bot on the same channel."""
+    from contextlib import closing
+    try:
+        with closing(sqlite3.connect("file:/recibos-lances/lances.sqlite3?mode=ro",
+                                     uri=True, timeout=1)) as other:
+            dest = other.execute("SELECT value FROM meta WHERE key='destination'").fetchone()
+            if not dest or str(json.loads(dest[0])[1]) != str(chat):
+                return {}
+            return dict(other.execute("""SELECT message_id,attempted_text FROM events
+                WHERE message_id>=? AND state='sent' AND attempted_text IS NOT NULL""", (anchor,)))
+    except (sqlite3.Error, ValueError, TypeError, IndexError):
+        return {}
+
+
 def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=True, retry_health=None):
     clock_fixed = now is not None
     now = int(time.time()) if now is None else now
@@ -732,6 +786,9 @@ def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=
             (row["event"], now+delay))
     known = dict(db.execute("""SELECT msg,sent FROM goals WHERE msg>=?
         UNION ALL SELECT msg,sent FROM incidents WHERE msg>=?""", (row["anchor"], row["anchor"])))
+    if table == "goals":
+        for mid, caption in companion_receipts(chat, row["anchor"]).items():
+            known.setdefault(mid, caption)
     try:
         decision = (public_evidence(username, chat, row, known) if read is None
                     else evidence(username, chat, row, known, read))

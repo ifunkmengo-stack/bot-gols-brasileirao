@@ -41,6 +41,16 @@ class CanalCompartilhado(unittest.TestCase):
         del self.paths[self.center].posts[453]
         self.assertEqual(self.check(), ("absent", None))
 
+    def test_only_acknowledged_interleaved_posts_prove_absence(self):
+        for path in (self.history, self.latest, self.center):
+            page = self.paths[path]
+            page.posts[452] = ("cartão amarelo", 1410)
+        self.assertIsNone(self.check())
+        self.known[452] = "cartão amarelo"
+        self.assertEqual(self.check(), ("absent", None))
+        self.paths[self.latest].posts[452] = ("legenda diferente", 1410)
+        self.assertIsNone(self.check())
+
     def test_partial_views_edits_wrong_peer_in_window_wrong_date_or_delayed_matching_caption(self):
         original = copy.deepcopy(self.paths)
         for error in ("one_view","wrong_peer","missing_id","early_right","late_left","edit","in_window",
