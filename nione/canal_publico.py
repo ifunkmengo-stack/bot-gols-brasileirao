@@ -43,6 +43,12 @@ def hold_new_goal(db, event=None):
     if event is None:
         return True
     with db:
+        grant = db.execute("SELECT value FROM meta WHERE key='goal_proven_retry'").fetchone()
+        if grant:
+            target, expires = map(int, grant[0].split(","))
+            if target == event and now <= expires:
+                db.execute("DELETE FROM meta WHERE key='goal_proven_retry'")
+                return False
         # The former two-field cooldown may have come from a 429. Honour its
         # original deadline once when upgrading an interrupted sender.
         db.execute("""INSERT INTO meta(key,value) SELECT 'goal_first_send_after',?
@@ -115,6 +121,19 @@ class RetryHealth:
         if (not cooldown and self.confirmed_at is not None and row["attempted_at"] < self.confirmed_at
                 and self.confirmed_at <= proof_started <= now <= self.confirmed_at + 45):
             return True
+        # Called inside the receipt worker's write transaction only after a fresh
+        # channel inspection has established absence. One controlled real write
+        # can establish recovery even when getMe itself is returning 503.
+        if (cooldown and _active_receipts and _active_receipts[1] is self
+                and now - row["attempted_at"] >= 120 and 0 <= now - proof_started <= 10):
+            deadlines = dict(db.execute("""SELECT key,CAST(value AS INTEGER) FROM meta
+                WHERE key IN ('goal_write_retry_after','goal_first_send_after')"""))
+            if (now >= deadlines.get('goal_write_retry_after', 0)
+                    and now >= deadlines.get('goal_first_send_after', cooldown[0])):
+                extend_deadline(db, 'goal_first_send_after', int(now) + FIRST_SEND_INTERVAL + 1)
+                db.execute("INSERT OR REPLACE INTO meta VALUES('goal_proven_retry',?)",
+                           (f"{row['event']},{int(now) + 10}",))
+                return True
         with self.pending_lock:
             self.pending = row["event"], row["attempted_at"]
         return False
