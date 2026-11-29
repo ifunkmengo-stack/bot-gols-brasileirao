@@ -102,6 +102,10 @@ LIVE_AGE = 12
 
 
 def setup(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS goal_channel_coverage(
+        event INTEGER PRIMARY KEY,game TEXT NOT NULL,h INTEGER NOT NULL,a INTEGER NOT NULL,side TEXT NOT NULL,
+        chat TEXT NOT NULL,public_msg INTEGER NOT NULL,posted INTEGER NOT NULL,verified INTEGER NOT NULL,
+        UNIQUE(chat,public_msg))""")
     for checks, tails in RECEIPTS.values():
         db.execute(f"""CREATE TABLE IF NOT EXISTS {checks}(
             event INTEGER PRIMARY KEY, text TEXT, attempted_at INTEGER,
@@ -185,7 +189,9 @@ def pending_rows():
     parts = []
     for table, (checks, _) in RECEIPTS.items():
         view = "selected_goals" if table == "goals" else "incidents"
-        limits = "NOT g.cancelled AND g.review_at IS NULL AND g.correction IS NULL" if table == "goals" else "g.kind='penalty'"
+        limits = ("""g.review_at IS NULL AND ((NOT g.cancelled AND g.correction IS NULL)
+                  OR EXISTS(SELECT 1 FROM goal_channel_coverage c WHERE c.event=g.id))"""
+                  if table == "goals" else "g.kind='penalty'")
         parts.append(f"""SELECT a.kind,a.event,a.preceding_msg AS anchor,a.attempted_at,
             CASE WHEN r.attempted_at=a.attempted_at THEN r.text END AS text,
             coalesce(r.checks,0) AS checks, coalesce(r.next_check,0) AS next_check
@@ -269,6 +275,137 @@ def retry_delay(exc, now):
         except (ValueError, TypeError, OverflowError):
             delay = 0
     return max(60 if exc.code == 429 and delay <= 0 else 0, delay)
+
+
+SCORE_LINE = re.compile(r"(.{1,90}?)\s+(\d{1,2})\s*[x×:\-–]\s*(\d{1,2})\s+(.{1,90}?)", re.I)
+GOAL_HEADING = re.compile(r"^(?:gol\s+(?:do|da|de)\s+|gol!\s+)([^!\n]{1,90}?)\s*!?$", re.I)
+FLAG = re.compile(r"[\U0001f1e6-\U0001f1ff\U0001f3f4\U000e0000-\U000e007f\ufe0f⚽🚨]")
+BRAZIL_CLUB_STATES = {"vitoria": "ba", "santos": "sp", "flamengo": "rj", "coritiba": "pr"}
+
+
+def club_key(name):
+    import unicodedata
+    name = unicodedata.normalize("NFKD", name.casefold())
+    return " ".join("".join(c if c.isalnum() else " " for c in name if not unicodedata.combining(c)).split())
+
+
+def public_goal(text):
+    lines = [FLAG.sub("", line).strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    title = GOAL_HEADING.fullmatch(lines[0])
+    scores = [match for line in lines[1:] if (match := SCORE_LINE.fullmatch(line))]
+    if not title or len(scores) != 1:
+        return None
+    score = scores[0]
+    return club_key(title[1]), club_key(score[1]), int(score[2]), int(score[3]), club_key(score[4])
+
+
+def goal_identity(db, row):
+    if row["kind"] != "goals" or not row["text"]:
+        return None
+    expected = public_goal(row["text"])
+    if not expected:
+        return None
+    if not {"game","h","a","side","cancel_at"}.issubset({col[1] for col in db.execute("PRAGMA table_info(goals)")}):
+        return None
+    g = db.execute("""SELECT g.game,g.h,g.a,g.side,m.home,m.away,s.kickoff,s.fixture,
+        coalesce((SELECT max(p.cancel_at) FROM goals p WHERE p.game=g.game AND p.id<g.id
+                  AND p.h=g.h AND p.a=g.a AND p.cancelled),0) AS after_cancel
+        FROM selected_goals g JOIN games m ON m.id=g.game JOIN selected_games s ON s.game=g.game
+        WHERE g.id=? AND g.msg IS NULL AND g.uncertain""", (row["event"],)).fetchone()
+    if not g or (g["h"],g["a"]) != expected[2:4] or g["side"] not in ("home","away"):
+        return None
+    try:
+        fixture = json.loads(g["fixture"])
+    except (TypeError, ValueError):
+        return None
+    sides = {}
+    for side, authored in (("home",expected[1]),("away",expected[4])):
+        team = fixture.get(side+"Team") or {}
+        names = {authored, club_key(g[side]), club_key(fixture.get(side+"TeamName") or ""),
+                 club_key(team.get("name") or "")} - {""}
+        if fixture.get("countryName") == "Brazil":
+            for club, region in BRAZIL_CLUB_STATES.items():
+                if club in names or club+" "+region in names:
+                    names.update({club,club+" "+region})
+        sides[side] = names
+    if expected[0] not in sides[g["side"]] or sides["home"] & sides["away"]:
+        return None
+    return dict(game=g["game"],h=g["h"],a=g["a"],side=g["side"],teams=sides,
+                since=max(g["kickoff"],g["after_cancel"]+1))
+
+
+def coverage_in_pages(pages, chat, row):
+    identity = row.get("goal_identity")
+    if not identity:
+        return None
+    names = identity["teams"]
+    matches = []
+    for page, seen in pages.values():
+        for mid, (text, posted) in page.posts.items():
+            if not posted or not identity["since"] <= posted <= seen or str(chat) != "-100" + str(page.peers.get(mid)):
+                continue
+            score = public_goal(text)
+            if (score and score[0] in names[identity["side"]] and score[1] in names["home"]
+                    and score[2:4] == (identity["h"],identity["a"]) and score[4] in names["away"]):
+                matches.append((mid,posted))
+    if matches:
+        mid, posted = min(matches)
+        return "covered", mid, posted
+    return None
+
+
+def coverage_until_latest(username, chat, row, pages, lookup):
+    # A post by another publisher may be well after the failed attempt, or before
+    # the most recent retry. Search the selected match's complete public interval.
+    latest = f"s/{username}"
+    if latest not in pages:
+        return None
+    page, seen = pages[latest]
+    if not page.posts:
+        return None
+    end = max(page.posts)
+    if any(mid>end for other,_ in pages.values() for mid in other.posts):
+        return None
+    cursor, newer = end, seen
+    for _ in range(12):
+        while cursor in page.posts:
+            text, stamp = page.posts[cursor]
+            if (not stamp or stamp>newer or str(chat)!="-100"+str(page.peers.get(cursor))):
+                return None
+            if stamp < row["goal_identity"]["since"] or cursor == 1:
+                return "clear",
+            newer = stamp
+            cursor -= 1
+        # An omitted widget in a listing can still have an independently
+        # readable post. Never skip a missing public ID on a failed HTTP read.
+        if any(mid < cursor for mid in page.posts):
+            path = f"{username}/{cursor}?embed=1"
+            embed, observed = lookup(path, username)
+            if abs(seen-observed)>MAX_AGE or cursor not in embed.posts:
+                return None
+            pages[path] = embed, observed
+            covered = coverage_in_pages({path:pages[path]},chat,row)
+            if covered:
+                return covered
+            text, stamp = embed.posts[cursor]
+            if not stamp or stamp>newer or str(chat)!="-100"+str(embed.peers.get(cursor)):
+                return None
+            if stamp < row["goal_identity"]["since"] or cursor == 1:
+                return "clear",
+            newer = stamp
+            cursor -= 1
+            continue
+        path = f"s/{username}?before={cursor+1}"
+        page, observed = lookup(path, username)
+        if abs(seen-observed)>MAX_AGE or cursor not in page.posts:
+            return None
+        pages[path] = (page,observed)
+        covered = coverage_in_pages({path:pages[path]},chat,row)
+        if covered:
+            return covered
+    return None
 
 
 def shared_goal_interval(username, chat, row, known, pages, lookup):
@@ -390,6 +527,7 @@ def public_evidence(username, chat, row, known, read=fetch):
     pauses = [exc for exc in errors.values() if retry_delay(exc, time.time())]
     if pauses:
         raise max(pauses, key=lambda exc: retry_delay(exc, time.time()))
+    row = dict(row)
     matches = {}
     for page, _ in pages.values():
         matches.update(exact_posts(page, chat, row, known))
@@ -406,7 +544,20 @@ def public_evidence(username, chat, row, known, read=fetch):
             raise errors[path]
         return read(path, channel)
 
-    if dict(row).get("kind") == "goals" and row["text"]:
+    covered = coverage_in_pages(pages, chat, row)
+    if covered:
+        return covered
+
+    def checked(decision):
+        if not row.get("goal_identity") or not decision or decision[0] not in {"absent","tail"}:
+            return decision
+        covered = coverage_in_pages(pages,chat,row)
+        if covered:
+            return covered
+        verification = coverage_until_latest(username,chat,row,pages,lookup)
+        return decision if verification == ("clear",) else verification
+
+    if row.get("kind") == "goals" and row["text"]:
         # An identical caption outside the usual acknowledgement window may be
         # an exceptionally delayed send. Never turn that ambiguity into a retry.
         if any(mid > anchor and text == row["text"] and str(chat) == "-100" + str(page.peers.get(mid))
@@ -414,7 +565,7 @@ def public_evidence(username, chat, row, known, read=fetch):
             return None
         shared = shared_goal_interval(username, chat, row, known, pages, lookup)
         if shared:
-            return shared
+            return checked(shared)
 
     # The anchored history and independently requested latest view can certify
     # the channel tail. A centered history is also anchored; never substitute
@@ -434,7 +585,7 @@ def public_evidence(username, chat, row, known, read=fetch):
         last = decision[1][0]
         if any(mid > last for page, _ in pages.values() for mid in page.posts):
             return None
-    return decision
+    return checked(decision)
 
 
 def repeated_tail(db, row, sample):
@@ -457,7 +608,7 @@ def repeated_tail(db, row, sample):
     return True
 
 
-def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=True):
+def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=True, retry_health=None):
     clock_fixed = now is not None
     now = int(time.time()) if now is None else now
     destination = db.execute("SELECT value FROM meta WHERE key='destination'").fetchone()
@@ -471,6 +622,7 @@ def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=
         ORDER BY next_check,attempted_at LIMIT 1""", (now-GRACE, now)).fetchone()
     if not row:
         return False
+    row = dict(row, goal_identity=goal_identity(db,row))
     table = row["kind"]
     checks, tails = RECEIPTS[table]
     with db:
@@ -502,6 +654,23 @@ def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=
             db.execute(f"DELETE FROM {tails} WHERE event=?", (row["event"],))
             return False
         kind, msg = decision[:2]
+        if kind == "covered":
+            identity = row["goal_identity"]
+            if not identity or goal_identity(db, current) != identity:
+                return False
+            # Keep public evidence separate. This sender neither owns the
+            # other publisher's message nor has a Telegram acknowledgement.
+            wrote = db.execute("""INSERT OR IGNORE INTO goal_channel_coverage
+                (event,game,h,a,side,chat,public_msg,posted,verified) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (row["event"],identity["game"],identity["h"],identity["a"],identity["side"],
+                 str(chat),msg,decision[2],now)).rowcount
+            if not wrote:
+                return False
+            db.execute("UPDATE goals SET uncertain=0 WHERE id=? AND msg IS NULL", (row["event"],))
+            db.execute("DELETE FROM send_attempts WHERE kind='goals' AND event=?", (row["event"],))
+            db.execute("DELETE FROM goal_receipt_tails WHERE event=?", (row["event"],))
+            LOG.info("Gol %s já coberto no canal pela publicação %s.",row["event"],msg)
+            return True
         if kind == "tail":
             # A newer receipt can arrive between the public read and this transaction.
             last = msg[0]
@@ -532,6 +701,9 @@ def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=
                 db.execute("UPDATE incidents SET publish_until=0 WHERE id=?", (row["event"],))
             else:
                 db.execute("UPDATE penalty_receipt_state SET retry=1 WHERE event=?", (row["event"],))
+        if kind == "absent" and table == "goals" and retry_health is not None:
+            if not retry_health.permit(db, row, now):
+                return False
         db.execute(f"UPDATE {table} SET uncertain=0,msg=?,sent=? WHERE id=?",
                    (msg, row["text"] if msg else None, row["event"]))
         if msg is not None and table == "goals" and db.execute(
@@ -543,7 +715,7 @@ def reconcile_one(db, username, chat, read=None, now=None, *, include_incidents=
     return True
 
 
-def start(path, chat_id, username, notify=None, *, include_incidents=True):
+def start(path, chat_id, username, notify=None, *, include_incidents=True, retry_health=None):
     if not isinstance(username, str) or not CHANNEL.fullmatch(username):
         return None
 
@@ -554,8 +726,11 @@ def start(path, chat_id, username, notify=None, *, include_incidents=True):
                 setup(db)
             while True:
                 try:
-                    if reconcile_one(db, username, chat_id, include_incidents=include_incidents) and notify:
+                    if reconcile_one(db, username, chat_id, include_incidents=include_incidents,
+                                     retry_health=retry_health) and notify:
                         notify()
+                    if retry_health is not None:
+                        retry_health.check(db)
                 except (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
                     LOG.warning("Conferência do canal adiada (%s, HTTP %s)", type(exc).__name__, getattr(exc, "code", None))
                 time.sleep(3)

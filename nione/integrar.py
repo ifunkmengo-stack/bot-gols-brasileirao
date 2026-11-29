@@ -17,6 +17,14 @@ def changed(source, patches):
 def apply(source):
     before = '*(threading.Thread(target=fontes.worker,args=(path,source,LEAGUES,CLUB_NAMES,inbox),daemon=True)\n                 for source in (*fontes.MATCH_READERS,"espn_lances"))'
     patches = [
+        ('JOIN games m ON g.game=m.id WHERE NOT g.uncertain AND (g.msg IS NOT NULL',
+         'JOIN games m ON g.game=m.id LEFT JOIN goal_channel_coverage c '
+         'ON c.event=g.id AND c.game=g.game AND c.h=g.h AND c.a=g.a AND c.side=g.side '
+         'WHERE NOT g.uncertain AND (c.event IS NULL OR g.msg IS NOT NULL OR g.cancelled '
+         'OR g.correction IS NOT NULL) AND (g.msg IS NOT NULL'),
+        ('AND (g.correction IS NULL OR g.msg IS NOT NULL)\n        AND (m.seen',
+         'AND (g.correction IS NULL OR g.msg IS NOT NULL OR c.event IS NOT NULL)\n        AND (m.seen'),
+
         ('LOG = logging.getLogger("gols")', 'LOG = logging.getLogger("gols")\n'
          'LANCES_ATIVOS = os.environ.get("NIONE_LANCES", "0") == "1"'),
         ('    alerts = db.execute("""SELECT i.*,m.league,m.home,m.away FROM selected_incidents i',
@@ -48,6 +56,7 @@ def apply(source):
          '            if posted_at and reconcile_receipts(db,msg,posted_at):'),
         ('        key = attempt["event"]\n        changed = db.execute(',
          '        key = attempt["event"]\n'
+         '        if table == "goals":\n            continue\n'
          '        if table == "incidents" and not LANCES_ATIVOS:\n            continue\n'
          '        if table == "incidents" and db.execute("SELECT 1 FROM incidents WHERE id=? AND kind=?", (key, "penalty")).fetchone():\n'
          '            continue\n'
