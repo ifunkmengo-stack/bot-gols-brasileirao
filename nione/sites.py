@@ -10,6 +10,7 @@ import bot
 import fontes
 from site_queue import SiteInbox, setup
 from penalty_text import adapt
+from espn_live import fetch_summary, read_plays, read_summary
 
 LOG = logging.getLogger("sites")
 context = threading.local()
@@ -47,6 +48,9 @@ def main():
         db.commit()
         fontes.selected = only_this_match
         fontes.espn_penalty = adapt(fontes.espn_penalty)
+        fontes.fetch = fetch_summary(fontes.fetch)
+        fontes.MATCH_READERS["espn"] = read_summary(fontes.MATCH_READERS["espn"])
+        fontes.espn_play_page = read_plays(fontes.espn_play_page)
         jobs = {}
         while True:
             live = {(r[0], r[1]) for r in all_selected(db, int(time.time()))}

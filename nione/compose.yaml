@@ -6,6 +6,10 @@ services:
         BOT_IMAGE: ${BOT_IMAGE:-nione-goalbot:recibos-20261129}
     image: nione-gols-e-sites:local
     container_name: nione-alertas-telegram
+    network_mode: bridge
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -28,6 +32,10 @@ services:
     image: nione-gols-e-sites:local
     entrypoint: [python, /app/sites.py]
     container_name: nione-lances-sites
+    network_mode: bridge
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}
     depends_on: [gols]
     restart: unless-stopped
     read_only: true

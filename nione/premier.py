@@ -40,7 +40,10 @@ def for_day(api, utc_day):
     page = 1
     seen = set()
     while True:
-        query = urlencode(dict(leagueId=LEAGUE, limit=100, page=page))
+        params = dict(leagueId=LEAGUE, limit=100)
+        if page > 1:
+            params["page"] = page
+        query = urlencode(params)
         rows = api.get(f"fixtures/date/{utc_day}?{query}")
         if not isinstance(rows, list):
             raise ValueError("Formato da agenda da GOAL API")
