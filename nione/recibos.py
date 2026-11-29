@@ -106,6 +106,8 @@ def setup(db):
         event INTEGER PRIMARY KEY,game TEXT NOT NULL,h INTEGER NOT NULL,a INTEGER NOT NULL,side TEXT NOT NULL,
         chat TEXT NOT NULL,public_msg INTEGER NOT NULL,posted INTEGER NOT NULL,verified INTEGER NOT NULL,
         UNIQUE(chat,public_msg))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS goal_held_checks(
+        event INTEGER PRIMARY KEY, added INTEGER NOT NULL, text TEXT NOT NULL)""")
     for checks, tails in RECEIPTS.values():
         db.execute(f"""CREATE TABLE IF NOT EXISTS {checks}(
             event INTEGER PRIMARY KEY, text TEXT, attempted_at INTEGER,
@@ -301,7 +303,7 @@ def public_goal(text):
     return club_key(title[1]), club_key(score[1]), int(score[2]), int(score[3]), club_key(score[4])
 
 
-def goal_identity(db, row):
+def goal_identity(db, row, *, held=False):
     if row["kind"] != "goals" or not row["text"]:
         return None
     expected = public_goal(row["text"])
@@ -313,7 +315,7 @@ def goal_identity(db, row):
         coalesce((SELECT max(p.cancel_at) FROM goals p WHERE p.game=g.game AND p.id<g.id
                   AND p.h=g.h AND p.a=g.a AND p.cancelled),0) AS after_cancel
         FROM selected_goals g JOIN games m ON m.id=g.game JOIN selected_games s ON s.game=g.game
-        WHERE g.id=? AND g.msg IS NULL AND g.uncertain""", (row["event"],)).fetchone()
+        WHERE g.id=? AND g.msg IS NULL AND g.uncertain=?""", (row["event"],int(not held))).fetchone()
     if not g or (g["h"],g["a"]) != expected[2:4] or g["side"] not in ("home","away"):
         return None
     try:
@@ -333,7 +335,8 @@ def goal_identity(db, row):
     if expected[0] not in sides[g["side"]] or sides["home"] & sides["away"]:
         return None
     return dict(game=g["game"],h=g["h"],a=g["a"],side=g["side"],teams=sides,
-                since=max(g["kickoff"],g["after_cancel"]+1))
+                since=max(g["kickoff"],g["after_cancel"]+1),
+                competition=competition(row["text"]) if held else None)
 
 
 def coverage_in_pages(pages, chat, row):
@@ -346,6 +349,8 @@ def coverage_in_pages(pages, chat, row):
         for mid, (text, posted) in page.posts.items():
             if not posted or not identity["since"] <= posted <= seen or str(chat) != "-100" + str(page.peers.get(mid)):
                 continue
+            if identity.get("competition") and competition(text) != identity["competition"]:
+                continue
             score = public_goal(text)
             if (score and score[0] in names[identity["side"]] and score[1] in names["home"]
                     and score[2:4] == (identity["h"],identity["a"]) and score[4] in names["away"]):
@@ -354,6 +359,101 @@ def coverage_in_pages(pages, chat, row):
         mid, posted = min(matches)
         return "covered", mid, posted
     return None
+
+
+def competition(text):
+    names = [club_key(line.strip()[1:]) for line in text.splitlines() if line.strip().startswith("🏆")]
+    return names[0] if len(names) == 1 else None
+
+
+# A hold is positive evidence of a real attempt deferred before network I/O.
+# A previous failed POST (including a release by the receipt checker) is ineligible.
+HELD = """SELECT q.event,q.text,'goals' AS kind FROM goal_held_checks q
+    JOIN selected_goals g ON g.id=q.event
+    JOIN selected_games s ON s.game=g.game AND s.added=q.added
+    LEFT JOIN goal_delivery_times d ON d.goal_id=g.id
+    WHERE g.msg IS NULL AND NOT g.uncertain AND NOT g.cancelled AND NOT g.stats_only
+    AND g.review_at IS NULL AND g.correction IS NULL AND d.first_attempt IS NULL
+    AND NOT EXISTS (SELECT 1 FROM send_attempts a WHERE a.kind='goals' AND a.event=g.id)
+    AND NOT EXISTS (SELECT 1 FROM goal_channel_coverage c WHERE c.event=g.id)"""
+
+
+def remember_held(db, row, text):
+    if row["cancelled"] or row["correction"] is not None:
+        return
+    with db:
+        db.execute("""INSERT INTO goal_held_checks(event,added,text)
+            SELECT ?,s.added,? FROM selected_games s
+            WHERE s.game=? AND NOT EXISTS (SELECT 1 FROM goal_delivery_times
+                WHERE goal_id=? AND first_attempt IS NOT NULL)
+            ON CONFLICT(event) DO UPDATE SET added=excluded.added,text=excluded.text
+            WHERE added!=excluded.added OR text!=excluded.text""",
+            (row["id"],text,row["game"],row["id"]))
+
+
+def reconcile_held(db, username, chat, read=None):
+    if not db.execute("SELECT 1 FROM goal_held_checks LIMIT 1").fetchone():
+        return 0
+    with db:
+        db.execute("DELETE FROM goal_held_checks WHERE event NOT IN (SELECT event FROM (" + HELD + "))")
+    rows = db.execute(HELD).fetchall()
+    if not rows or not db.execute("SELECT 1 FROM meta WHERE key='goal_retry_health'").fetchone():
+        return 0
+    bindings = dict(db.execute("SELECT key,value FROM meta WHERE key IN ('public_channel','destination','public_reads_resume')"))
+    if bindings.get("destination") != str(chat) or bindings.get("public_channel") != username:
+        return 0
+    if int(bindings.get("public_reads_resume",0)) > time.time():
+        return 0
+    # Positive, recent sightings only. A public read never gates resuming the sender.
+    path = "s/" + username
+    page, seen = (read or fetch)(path, username)
+    pages = {path: (page, seen)}
+    recorded = 0
+    for row in rows:
+        identity = goal_identity(db, row, held=True)
+        if not identity or not identity.get("competition"):
+            continue
+        decision = coverage_in_pages(pages, chat, dict(row,goal_identity=identity))
+        if not decision:
+            continue
+        _, mid, posted = decision
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(HELD + " AND q.event=?", (row["event"],)).fetchone()
+            if not current or current["text"] != row["text"] or goal_identity(db,current,held=True) != identity:
+                continue
+            if db.execute("""SELECT 1 FROM goals WHERE msg=? UNION ALL
+                SELECT 1 FROM incidents WHERE msg=? LIMIT 1""",(mid,mid)).fetchone():
+                continue
+            written = db.execute("""INSERT OR IGNORE INTO goal_channel_coverage
+                (event,game,h,a,side,chat,public_msg,posted,verified) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (row["event"],identity["game"],identity["h"],identity["a"],identity["side"],
+                 str(chat),mid,posted,int(seen))).rowcount
+            if written:
+                db.execute("DELETE FROM goal_held_checks WHERE event=?", (row["event"],))
+                recorded += 1
+                LOG.info("Gol retido %s já coberto no canal pela publicação %s.",row["event"],mid)
+    return recorded
+
+
+def watch_held(path, chat, username):
+    with sqlite3.connect(path, timeout=10) as db:
+        db.row_factory = sqlite3.Row
+        while True:
+            pause = 5
+            try:
+                reconcile_held(db,username,chat)
+            except READ_ERRORS + (sqlite3.Error,) as exc:
+                delay = retry_delay(exc,time.time())
+                if delay:
+                    pause = max(pause,delay)
+                    with db:
+                        db.execute("""INSERT INTO meta(key,value) VALUES('public_reads_resume',?)
+                            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                            WHERE CAST(value AS INTEGER)<CAST(excluded.value AS INTEGER)""",
+                            (str(int(time.time()+delay)),))
+                LOG.debug("Leitura de gols retidos adiada (%s)",type(exc).__name__)
+            time.sleep(pause)
 
 
 def coverage_until_latest(username, chat, row, pages, lookup):
@@ -719,22 +819,36 @@ def start(path, chat_id, username, notify=None, *, include_incidents=True, retry
     if not isinstance(username, str) or not CHANNEL.fullmatch(username):
         return None
 
+    def health_worker():
+        # Public channel reads can stall independently of Telegram's Bot API.
+        with sqlite3.connect(path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            while True:
+                try:
+                    if retry_health.check(db) and notify:
+                        notify()
+                except (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
+                    LOG.warning("Sondagem da Bot API adiada (%s, HTTP %s)", type(exc).__name__, getattr(exc, "code", None))
+                time.sleep(1)
+
     def worker():
         with sqlite3.connect(path, timeout=10) as db:
             db.row_factory = sqlite3.Row
             with db:
                 setup(db)
+            if retry_health is not None:
+                threading.Thread(target=health_worker,name="saude-bot-telegram",daemon=True).start()
             while True:
                 try:
                     if reconcile_one(db, username, chat_id, include_incidents=include_incidents,
                                      retry_health=retry_health) and notify:
                         notify()
-                    if retry_health is not None and retry_health.check(db) and notify:
-                        notify()
                 except (OSError, HTTPException, EOFError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
                     LOG.warning("Conferência do canal adiada (%s, HTTP %s)", type(exc).__name__, getattr(exc, "code", None))
                 time.sleep(3)
 
+    threading.Thread(target=watch_held,args=(path,chat_id,username),
+                     name="cobertura-gols-retidos",daemon=True).start()
     thread = threading.Thread(target=worker, name="recibos-canal", daemon=True)
     thread.start()
     return thread

@@ -16,7 +16,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Informe o destino que ja esta em uso}
-      NIONE_LANCES: ${NIONE_LANCES:-0}
+      NIONE_LANCES: "0"
       SSL_CERT_FILE: /run/ca-do-ambiente.pem
       HTTPS_PROXY:
       HTTP_PROXY:

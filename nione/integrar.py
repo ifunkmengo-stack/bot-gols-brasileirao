@@ -17,9 +17,11 @@ def changed(source, patches):
 def apply(source):
     before = '*(threading.Thread(target=fontes.worker,args=(path,source,LEAGUES,CLUB_NAMES,inbox),daemon=True)\n                 for source in (*fontes.MATCH_READERS,"espn_lances"))'
     patches = [
+        ('                reserved = db.execute(f"UPDATE {table} SET uncertain=1 WHERE id=? AND msg IS NULL AND NOT uncertain",key)',
+         '                coverage = "" if incident else """ AND (cancelled OR correction IS NOT NULL OR NOT EXISTS (\n                    SELECT 1 FROM goal_channel_coverage c WHERE c.event=goals.id AND c.game=goals.game\n                    AND c.h=goals.h AND c.a=goals.a AND c.side=goals.side))"""\n                reserved = db.execute(f"UPDATE {table} SET uncertain=1 WHERE id=? AND msg IS NULL AND NOT uncertain{coverage}",key)'),
         ('            # Telegram provides no idempotency key for sendMessage.',
          '            from canal_publico import hold_new_goal\n'
-         '            if not incident and hold_new_goal(db):\n                continue\n'
+         '            if not incident and hold_new_goal(db, row["id"]):\n                recibos.remember_held(db, row, text)\n                released = True\n                continue\n'
          '            # Telegram provides no idempotency key for sendMessage.'),
         ('                if msg is None and (exc.before_send or 400 <= exc.code < 500):',
          '                if msg is None and not incident and (exc.code in (0,429) or 500 <= exc.code < 600):\n'
@@ -35,7 +37,7 @@ def apply(source):
          'AND (g.correction IS NULL OR g.msg IS NOT NULL OR c.event IS NOT NULL)\n        AND (m.seen'),
 
         ('LOG = logging.getLogger("gols")', 'LOG = logging.getLogger("gols")\n'
-         'LANCES_ATIVOS = os.environ.get("NIONE_LANCES", "0") == "1"'),
+         'LANCES_ATIVOS = False'),
         ('    alerts = db.execute("""SELECT i.*,m.league,m.home,m.away FROM selected_incidents i',
          '    alerts = [] if not LANCES_ATIVOS else db.execute("""SELECT i.*,m.league,m.home,m.away FROM selected_incidents i'),
         ('JOIN games m ON i.game=m.id WHERE NOT i.uncertain AND',
@@ -61,6 +63,8 @@ def apply(source):
          '            if row["publish_until"] <= time.time():'),
         ('            if posted_at and reconcile_receipts(db,msg,posted_at):',
          '            if posted_at and not incident:\n'
+         '                from canal_publico import acknowledge_send\n'
+         '                acknowledge_send(db, time.time())\n'
          '                db.execute("UPDATE goal_delivery_times SET telegram_date=? WHERE goal_id=?", (posted_at, row["id"]))\n'
          '            if posted_at and reconcile_receipts(db,msg,posted_at):'),
         ('        key = attempt["event"]\n        changed = db.execute(',

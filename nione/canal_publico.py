@@ -15,25 +15,86 @@ def send_cooldown(db):
     return tuple(map(int, entry[0].split(","))) if entry else None
 
 
-def hold_new_goal(db):
-    # Only an active receipt worker in this process can release the circuit.
+# During an outage a never-attempted goal can probe sendMessage itself. Its
+# first delivery still goes through the sender's normal durable reservation.
+FIRST_SEND_INTERVAL = 15
+HEALTH_INTERVAL = 5
+
+
+def extend_deadline(db, name, stamp):
+    changed = db.execute("UPDATE meta SET value=CAST(max(CAST(value AS INTEGER),?) AS TEXT) WHERE key=?",
+                         (stamp, name)).rowcount
+    if not changed:
+        db.execute("INSERT INTO meta(key,value) VALUES(?,?)", (name, str(stamp)))
+
+
+def hold_new_goal(db, event=None):
+    cooldown = send_cooldown(db)
+    if not cooldown:
+        return False
     active = _active_receipts
-    if not active or not active[0].is_alive() or not send_cooldown(db):
+    now = active[1].clock() if active else time.time()
+    explicit = db.execute("SELECT value FROM meta WHERE key='goal_write_retry_after'").fetchone()
+    if explicit and now < int(explicit[0]):
+        return True
+    if not active or not active[0].is_alive():
         return False
     active[1].waiting.set()
-    return True
-
-
-def pause_sends(db, exc, now):
-    code = getattr(exc, "code", None)
+    if event is None:
+        return True
     with db:
+        # The former two-field cooldown may have come from a 429. Honour its
+        # original deadline once when upgrading an interrupted sender.
+        db.execute("""INSERT INTO meta(key,value) SELECT 'goal_first_send_after',?
+            WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key='goal_first_send_after')""", (str(cooldown[0]),))
+        advanced = db.execute("""UPDATE meta SET value=? WHERE key='goal_first_send_after'
+            AND CAST(value AS INTEGER)<=? AND NOT EXISTS (
+                SELECT 1 FROM meta WHERE key='goal_write_retry_after' AND CAST(value AS INTEGER)>?)
+            AND EXISTS (SELECT 1 FROM goals WHERE id=? AND msg IS NULL AND NOT uncertain)
+            AND NOT EXISTS (SELECT 1 FROM goal_delivery_times WHERE goal_id=? AND first_attempt IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM goal_receipt_checks WHERE event=?)
+            AND NOT EXISTS (SELECT 1 FROM send_attempts WHERE kind='goals' AND event=?)""",
+            (str(int(now) + FIRST_SEND_INTERVAL + 1), now, now, event, event, event, event)).rowcount
+    return not advanced
+
+
+def acknowledge_send(db, now, *, posted=True):
+    # A successful real post proves the write endpoint recovered. A Retry-After
+    # explicitly issued during the request has precedence over this receipt.
+    explicit = db.execute("SELECT value FROM meta WHERE key='goal_write_retry_after'").fetchone()
+    if not explicit or now >= int(explicit[0]):
+        removed = db.execute("""DELETE FROM meta WHERE key IN
+            ('goal_retry_health','goal_first_send_after','goal_write_retry_after')""").rowcount
+        if posted and _active_receipts:
+            _active_receipts[1].confirmed_at = now
+            if removed:
+                _active_receipts[1].waiting.clear()
+                db.execute("""UPDATE goal_receipt_checks SET next_check=min(next_check,?)
+                    WHERE event IN (SELECT event FROM send_attempts WHERE kind='goals')""", (int(now),))
+
+
+def pause_sends(db, exc, now, *, probe=False):
+    code = getattr(exc, "code", None)
+    requested = max(int(getattr(exc, "retry", 0) or 0), 60 if code == 429 else 0)
+    with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         cooldown = send_cooldown(db)
-        resume, previous = cooldown or (0, 0)
-        delay = min(30, max(5, previous * 2))
-        wait = max(delay, int(getattr(exc, "retry", 0) or 0), 60 if code == 429 else 0)
+        resume = cooldown[0] if cooldown else 0
+        # No Bot API call occurs unless a goal is held or a missing delivery
+        # has already been proved. Keep the check responsive for live matches.
+        delay = HEALTH_INTERVAL
+        wait = max(delay, requested)
         resume = max(resume, int(now) + wait + 1)
+        if requested:
+            extend_deadline(db, 'goal_write_retry_after', int(now) + requested + 1)
+        if not probe:
+            extend_deadline(db, 'goal_first_send_after', int(now) + max(requested, FIRST_SEND_INTERVAL) + 1)
+        elif not cooldown:
+            extend_deadline(db, 'goal_first_send_after', int(now) + max(requested, FIRST_SEND_INTERVAL) + 1)
         db.execute("DELETE FROM meta WHERE key='goal_retry_health'")
-        db.execute("INSERT INTO meta(key,value) VALUES('goal_retry_health',?)", (f"{resume},{delay}",))
+        db.execute("INSERT INTO meta(key,value) VALUES('goal_retry_health',?)",
+                   (f"{resume},{delay}",))
     LOG.warning("Bot API indisponível para envio de gols (HTTP %s), nova consulta em %ss", code, wait)
 
 
@@ -45,6 +106,7 @@ class RetryHealth:
         self.clock = clock
         self.confirmed_at = None
         self.pending = None
+        self.pending_lock = threading.Lock()
         self.waiting = threading.Event()
 
     def permit(self, db, row, proof_started):
@@ -53,36 +115,56 @@ class RetryHealth:
         if (not cooldown and self.confirmed_at is not None and row["attempted_at"] < self.confirmed_at
                 and self.confirmed_at <= proof_started <= now <= self.confirmed_at + 45):
             return True
-        if not cooldown or now >= cooldown[0]:
+        with self.pending_lock:
             self.pending = row["event"], row["attempted_at"]
         return False
 
+    def finish_pending(self, pending):
+        with self.pending_lock:
+            if self.pending == pending:
+                self.pending = None
+
     def check(self, db):
-        pending, self.pending = self.pending, None
+        with self.pending_lock:
+            pending = self.pending
+        if not pending and not self.waiting.is_set():
+            return False
         cooldown = send_cooldown(db)
         if cooldown and self.clock() < cooldown[0]:
             return False
         if pending and not db.execute("""SELECT 1 FROM send_attempts AS a JOIN goals AS g ON g.id=a.event
             WHERE a.kind='goals' AND a.event=? AND a.attempted_at=? AND g.uncertain=1""", pending).fetchone():
+            self.finish_pending(pending)
             pending = None
         if not pending and not (cooldown and self.waiting.is_set()):
             return False
         # The receipt worker holds no transaction while waiting for Telegram.
+        previous_health = self.confirmed_at
         try:
             me = self.telegram.call("getMe")
             if (not isinstance(me, dict) or me.get("is_bot") is not True
                     or type(me.get("id")) is not int or me["id"] <= 0):
                 raise ValueError("getMe inválido")
         except Exception as exc:
-            self.confirmed_at = None
-            pause_sends(db, exc, self.clock())
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                explicit = getattr(exc, "code", None) == 429 or getattr(exc, "retry", 0)
+                if not explicit and (send_cooldown(db) != cooldown or self.confirmed_at != previous_health):
+                    return False  # A newer response won the race with this probe.
+                self.confirmed_at = None
+                pause_sends(db, exc, self.clock(), probe=True)
             return False
-        self.confirmed_at = self.clock()
-        self.waiting.clear()
         with db:
-            db.execute("DELETE FROM meta WHERE key='goal_retry_health'")
+            db.execute("BEGIN IMMEDIATE")
+            # A concurrent real send or a new provider limit supersedes this read.
+            if send_cooldown(db) != cooldown:
+                return False
+            acknowledge_send(db, self.clock(), posted=False)
+            self.confirmed_at = self.clock()
+            self.waiting.clear()
             # Force fresh channel evidence (including third-party coverage) after getMe.
             if pending:
+                self.finish_pending(pending)
                 event, attempted = pending
                 db.execute("""UPDATE goal_receipt_checks SET next_check=0 WHERE event=?
                     AND EXISTS (SELECT 1 FROM send_attempts WHERE kind='goals' AND event=? AND attempted_at=?)""",

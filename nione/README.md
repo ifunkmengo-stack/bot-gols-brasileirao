@@ -2,19 +2,15 @@
 
 O serviço `gols` usa o WebSocket e a API REST da GOAL API para gols e assistências. Ele também cadastra as partidas da Premier League inglesa da data de Brasília, inclusive jogos em andamento que acabaram de entrar na lista. A seleção manual das demais competições continua no volume `nione_estado`. Uma partida cadastrada em andamento começa com o placar oficial daquele momento.
 
-Por padrão, o remetente publica gols da GOAL API e atualiza o autor, a assistência e eventuais correções na mesma mensagem. As consultas e os avisos dos sites ficam pausados, inclusive ao cadastrar novas partidas.
-
-O serviço opcional `sites` acompanha ge, ESPN, Terra, SBT Sports e o feed de lances da ESPN. No modo com lances, os coletores consultam cada partida a cada dez segundos, gravam as observações no banco compartilhado e o remetente prioriza as marcações de pênalti ainda pendentes. Ao reativar, a fila de gols permanece íntegra e os novos avisos dos sites passam a valer a partir da retomada.
-
-A página de narração da ESPN é consultada em paralelo ao resumo e ao feed de lances. A primeira observação de cada marcação registra a fonte, o horário da leitura, o relógio do lance e o placar. Na Bundesliga, o coletor também confere a narração oficial da liga.
-
-A marcação explícita de pênalti pode gerar um aviso assim que a fonte a publicar, mesmo que a cobrança depois seja defendida. A tentativa de cobrança, o gol de pênalti e uma decisão de VAR ainda em análise não geram uma nova marcação. Se a primeira atualização disponível já trouxer a cobrança, a janela do aviso ao vivo pode ter terminado.
+O @Nione_norficbot publica os gols confirmados pela GOAL API, inclusive gols de pênalti, e atualiza autor e assistência na mesma mensagem. O serviço dedicado do @Lancesse_bot acompanha as marcações de pênalti e os demais lances. Cada serviço tem seu próprio token e sua fila, e ambos usam a seleção de partidas deste projeto.
 
 Com partidas em andamento e o WebSocket fora do ar, uma consulta conjunta verifica os jogos selecionados. As tentativas adicionais dependem do saldo diário da GOAL API. A agenda da Premier League é verificada a cada duas horas e também aproveita partidas já presentes no feed.
 
 Se o emissor de tokens temporários da GOAL API falhar, o serviço pode autenticar sua conexão ao vivo pelo método de servidor da própria GOAL API.
 
-Gols novos e marcações pendentes têm prioridade sobre a edição de legendas. Se uma edição falhar temporariamente, o remetente pode atender o próximo gol enquanto aguarda a nova tentativa de edição. O banco registra a primeira leitura de um gol, a primeira tentativa de envio e o horário retornado pelo Telegram.
+Gols novos têm prioridade sobre a edição de legendas. Se uma edição falhar temporariamente, o remetente pode atender o próximo gol enquanto aguarda a nova tentativa de edição. O banco registra a primeira leitura de um gol, a primeira tentativa de envio e o horário retornado pelo Telegram.
+
+Durante uma falha temporária do Telegram, o primeiro envio de um gol novo pode confirmar que a publicação voltou a funcionar. O remetente controla a frequência dessas tentativas e respeita o prazo de espera informado pelo Telegram. Enquanto há gols aguardando, o histórico público também permite identificar um placar que já apareceu no canal.
 
 Se o Telegram interromper o envio de um gol antes de retornar o ID, o remetente confere o histórico público do canal. Uma publicação identificada recebe o recibo correspondente. Quando o histórico comprova que o gol ficou sem publicação, ele volta à fila mesmo que nenhuma outra partida tenha marcado. Se a consulta for inconclusiva, o bot tenta conferir novamente.
 
@@ -37,7 +33,5 @@ docker compose up -d
 docker compose ps
 docker compose logs --tail 60 gols
 ```
-
-Para retomar o modo com lances, execute `NIONE_LANCES=1 docker compose --profile lances up -d`. Para voltar ao modo só gols, execute `docker compose --profile lances stop sites` e `NIONE_LANCES=0 docker compose up -d gols`.
 
 Se a implantação falhar, execute `docker compose down`, recoloque o nome `nione-alertas-telegram` no contêiner anterior e inicie-o. Para testes locais da fila, dos textos de marcação e do cadastro do Hull City, execute `python3 -m unittest -v` neste diretório. Os testes simulam as entradas e não publicam no canal.

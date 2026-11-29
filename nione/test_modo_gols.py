@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -37,6 +38,14 @@ class ResumeTests(unittest.TestCase):
 
 @unittest.skipUnless(bot, "Teste de integração com a imagem do remetente")
 class SenderTests(unittest.TestCase):
+    def test_old_environment_flag_cannot_route_penalties_to_goal_bot(self):
+        subprocess.run(
+            [sys.executable, "-c", "import bot; assert bot.LANCES_ATIVOS is False"],
+            cwd=Path(bot.__file__).parent,
+            env=dict(os.environ, NIONE_LANCES="1"),
+            check=True,
+        )
+
     def test_site_process_waits_for_sender_and_stops_active_match_on_pause(self):
         import sites
         with closing(sqlite3.connect(":memory:")) as db:
