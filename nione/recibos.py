@@ -271,6 +271,103 @@ def retry_delay(exc, now):
     return max(60 if exc.code == 429 and delay <= 0 else 0, delay)
 
 
+def shared_goal_interval(username, chat, row, known, pages, lookup):
+    """Reconcile goals when independent publishers also use this Telegram channel."""
+    anchor, attempted = row["anchor"], row["attempted_at"]
+    before, after = attempted - 2, attempted + GRACE
+    expected_peer = str(chat)
+
+    def verified(page, mid, seen):
+        text, posted = page.posts.get(mid, ("", None))
+        if (isinstance(text, str) and text.strip() and isinstance(posted, int) and 0 < posted <= seen
+                and expected_peer == "-100" + str(page.peers.get(mid))
+                and (mid not in known or text == (known[mid] or "").strip())):
+            return text, posted
+        return None
+
+    views = {path: (page, seen) for path, (page, seen) in pages.items() if seen >= after}
+    if not any(verified(page, anchor, seen) for page, seen in views.values()):
+        return None
+
+    def new_matching_caption():
+        return any(mid > anchor and text == row["text"] and expected_peer == "-100" + str(page.peers.get(mid))
+                   for page, _ in pages.values() for mid, (text, _) in page.posts.items())
+
+    latest = f"s/{username}"
+    # Distinct URLs are separate network reads. A centered listing can still be
+    # behind the latest view; require the same immutable IDs, timestamps and texts.
+    def witnesses(ids):
+        containing = sum(all(mid in page.posts for mid in ids) for page, _ in views.values())
+        centered = f"s/{username}/{ids[-1]}"
+        if containing == 1 and centered not in pages:
+            # The anchor listing is limited to one page. Re-read the actual
+            # boundary, not the much older anchor, on busy shared channels.
+            try:
+                page, seen = lookup(centered, username)
+            except READ_ERRORS as exc:
+                if retry_delay(exc, time.time()):
+                    raise
+            else:
+                pages[centered] = page, seen
+                if seen >= after:
+                    views[centered] = page, seen
+        confirmed = []
+        for page, seen in views.values():
+            posts = tuple(verified(page, mid, seen) for mid in ids)
+            if all(posts):
+                confirmed.append((posts, seen))
+        if len(confirmed) < 2:
+            return None
+        trusted, _ = confirmed[0]
+        for page, _ in pages.values():
+            if any(mid in page.posts and (page.posts[mid] != slot or
+                   expected_peer != "-100" + str(page.peers.get(mid))) for mid, slot in zip(ids, trusted)):
+                return None
+        stamps = [seen for _, seen in confirmed]
+        if max(stamps) - min(stamps) > MAX_AGE:
+            return None
+        return trusted, min(stamps), max(stamps)
+
+    # Telegram's contiguous public post IDs leave no possible publication within
+    # the original send window when their dates strictly enclose it.
+    candidates = set()
+    for page, seen in views.values():
+        for mid in page.posts:
+            if mid < anchor:
+                continue
+            left, right = verified(page, mid, seen), verified(page, mid + 1, seen)
+            if left and right and left[1] < before and right[1] > after:
+                candidates.add(mid)
+    if len(candidates) == 1:
+        left = candidates.pop()
+        proof = witnesses((left, left + 1))
+        if proof and not new_matching_caption() and not any(
+                posted and before <= posted <= after
+                for page, _ in pages.values() for _, posted in page.posts.values()):
+            return ("absent", None)
+        return None
+    if candidates or latest not in views:
+        return None
+
+    page, seen = views[latest]
+    last = max(page.posts, default=0)
+    if last <= anchor or last < max(known) or any(mid > last for p, _ in pages.values() for mid in p.posts):
+        return None
+    proof = witnesses((last,))
+    if not proof or new_matching_caption() or any(mid > last for p, _ in pages.values() for mid in p.posts):
+        return None
+    (slot,), earliest, newest = proof
+    if slot[1] >= before:
+        # A post during the uncertainty window must never be mistaken for
+        # evidence of absence, even if its text no longer matches the caption.
+        return None
+    probe, probed = lookup(f"{username}/{last + 1}?embed=1", username)
+    if (probe.posts or {e.strip() for e in probe.errors if e.strip()} != {"Post not found"}
+            or probed < after or max(newest, probed) - min(earliest, probed) > MAX_AGE):
+        return None
+    return "tail", (last, min(earliest, probed), max(newest, probed))
+
+
 def public_evidence(username, chat, row, known, read=fetch):
     if not known.get(row["anchor"]):
         return None
@@ -308,6 +405,16 @@ def public_evidence(username, chat, row, known, read=fetch):
         if path in errors:
             raise errors[path]
         return read(path, channel)
+
+    if dict(row).get("kind") == "goals" and row["text"]:
+        # An identical caption outside the usual acknowledgement window may be
+        # an exceptionally delayed send. Never turn that ambiguity into a retry.
+        if any(mid > anchor and text == row["text"] and str(chat) == "-100" + str(page.peers.get(mid))
+               for page, _ in pages.values() for mid, (text, _) in page.posts.items()):
+            return None
+        shared = shared_goal_interval(username, chat, row, known, pages, lookup)
+        if shared:
+            return shared
 
     # The anchored history and independently requested latest view can certify
     # the channel tail. A centered history is also anchored; never substitute
