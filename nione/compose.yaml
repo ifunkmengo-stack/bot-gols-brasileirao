@@ -2,8 +2,7 @@ services:
   gols:
     build:
       context: .
-      args:
-        BOT_IMAGE: ${BOT_IMAGE:-nione-goalbot:recibos-20261129}
+      dockerfile: Dockerfile.sabado
     image: nione-gols-e-sites:local
     container_name: nione-alertas-telegram
     network_mode: bridge
