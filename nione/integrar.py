@@ -123,12 +123,43 @@ def apply(source):
          '    other = [r for r in alerts if r["kind"] != "penalty" or r["msg"] is not None]\n'
          '    for row in [*urgent, *rows, *other]:'),
     ]
-    return apply_polling(apply_edit_queue(apply_caption(changed(source, patches))))
+    src = apply_polling(apply_edit_queue(apply_caption(changed(source, patches))))
+    return changed(src, [
+        ("    outage = cobertura_ao_vivo.OutagePoll()", "    import placar_gol\n    boards = placar_gol.LeagueBoards()\n    outage = cobertura_ao_vivo.OutagePoll()"),
+        ("                    if extra:\n                        continue", "                    if live_count:\n                        boards.fetch(api, inbox, selection, allowed - active, now)\n                    if extra:\n                        continue"),
+        ('                if due or extra:\n', '                if not due and not extra and boards.probe_due(api, now):\n                    boards.fetch(api, inbox, selection, boards.missing & allowed, now)\n                if due or extra:\n'),
+        ('                elif kind=="countries":', '                elif kind=="league_score":\n                    import placar_gol\n                    urgent_goal = placar_gol.advance(db,payload,now,started)\n                elif kind=="countries":'),
+        ('if kind in ("live","detail","push","names","decisions","external","countries"', 'if kind in ("live","detail","push","names","decisions","external","league_score","countries"'),
+        ('        if kind is not None:\n            with db:', '        urgent_goal = False\n        if kind is not None:\n            with db:'),
+        ('                    for f in payload: ingest(db,f,now,started)', '                    for f in payload:\n                        urgent_goal = ingest(db,f,now,started) or urgent_goal'),
+        ('                    ingest(db,f,now,started,f[', '                    urgent_goal = ingest(db,f,now,started,f['),
+        ('                    ingest(db,f,now,started,not over', '                    urgent_goal = ingest(db,f,now,started,not over'),
+        ('        if batch_size < 32 and not inbox.empty():','        if not urgent_goal and batch_size < 32 and not inbox.empty():'),
+        ('    if any(str(fixture.get(k, "")).isdigit() is False for k in ("homeTeamScore","awayTeamScore")):\n        return',
+         '    if any(str(fixture.get(k, "")).isdigit() is False for k in ("homeTeamScore","awayTeamScore")):\n        import placar_gol\n        placar_gol.fill_missing(db,fixture)\n        return'),
+        ('    if official is None and stale:\n        remember_fixture', '    if official is None and stale:\n        import placar_gol\n        placar_gol.fill_missing(db,fixture)\n        remember_fixture'),
+        ('(fixture["id"],version))\n\n\ndef refresh_names', '(fixture["id"],version))\n    return db.execute("SELECT 1 FROM goals WHERE id>? AND game=? AND NOT stats_only AND NOT cancelled LIMIT 1", (floor,fixture["id"])).fetchone() is not None\n\n\ndef refresh_names'),
+        ('def request(url, headers=None, payload=None):', 'def request(url, headers=None, payload=None, timeout=18):'),
+        ('with urlopen(req, timeout=18) as r:', 'with urlopen(req, timeout=timeout) as r:'),
+        ('body, _ = request(self.base + method, payload=params)', 'body, _ = request(self.base + method, payload=params, timeout=3 if method=="editMessageText" else 18)'),
+    ])
+
 
 
 if __name__ == "__main__":
     path = Path("/app/bot.py")
     path.write_text(apply(path.read_text(encoding="utf-8")), encoding="utf-8")
+    path = Path("/app/tempo_real.py")
+    src = path.read_text(encoding="utf-8")
+    src = changed(src, [
+        ('    result["events"].extend(e for e in raw.get("events") or () if isinstance(e, dict)\n'
+         '                            and e.get("type") and str(e["type"]).upper() != "GOAL")',
+         '    for event in raw.get("events") or ():\n'
+         '        if isinstance(event, dict) and event.get("type"):\n'
+         '            normalized = {dest: event[key] for key, dest in EVENT_FIELDS.items() if key in event}\n'
+         '            result["events"].append(dict(event, **normalized))'),
+    ])
+    path.write_text(src, encoding="utf-8")
     path = Path("/app/lances.py")
     src = path.read_text(encoding="utf-8")
     old = "same = any(m == when and (s < 0 or second is None or s == second) for m,s in known)"
