@@ -14,6 +14,22 @@ def changed(source, patches):
     return source
 
 
+def apply_caption(source):
+    anchor = '    assist = " 🥾 " + helper if helper else ""'
+    layout = '''    if "sent" not in row.keys() or not row["sent"] or row["sent"].startswith("🚨 "):
+        home = "Vasco" if home == "Vasco da Gama" else home
+        away = "Vasco" if away == "Vasco da Gama" else away
+        name = home if home_goal else away
+        league = LEAGUES[row["league"]]["title"]
+        league = {"Primeira Liga": "Liga Portugal", "La Liga": "LaLiga"}.get(league, league)
+        return (f"🚨 GOL DO {name.upper()}!\\n"
+                f"{row['hflag']} {home} {row['h']}x{row['a']} {away} {row['aflag']}\\n"
+                f"⚽ {author} | 👟 {helper or '-'}\\n"
+                f"🏆 {league} | 📸 Reprodução")
+'''
+    return changed(source, [(anchor, layout + anchor)])
+
+
 def apply(source):
     before = '*(threading.Thread(target=fontes.worker,args=(path,source,LEAGUES,CLUB_NAMES,inbox),daemon=True)\n                 for source in (*fontes.MATCH_READERS,"espn_lances"))'
     patches = [
@@ -105,7 +121,7 @@ def apply(source):
          '    other = [r for r in alerts if r["kind"] != "penalty" or r["msg"] is not None]\n'
          '    for row in [*urgent, *rows, *other]:'),
     ]
-    return apply_polling(apply_edit_queue(changed(source, patches)))
+    return apply_polling(apply_edit_queue(apply_caption(changed(source, patches))))
 
 
 if __name__ == "__main__":

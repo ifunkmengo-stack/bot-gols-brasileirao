@@ -363,8 +363,11 @@ def coverage_in_pages(pages, chat, row):
 
 
 def competition(text):
-    names = [club_key(line.strip()[1:]) for line in text.splitlines() if line.strip().startswith("🏆")]
-    return names[0] if len(names) == 1 else None
+    names = [club_key(line.strip()[1:].removesuffix(" | 📸 Reprodução"))
+             for line in text.splitlines() if line.strip().startswith("🏆")]
+    if len(names) != 1:
+        return None
+    return {"primeira liga": "liga portugal", "la liga": "laliga"}.get(names[0], names[0])
 
 
 # A hold is positive evidence of a real attempt deferred before network I/O.
