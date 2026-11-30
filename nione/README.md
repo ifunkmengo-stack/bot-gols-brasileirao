@@ -10,9 +10,7 @@ Se o emissor de tokens temporários da GOAL API falhar, o serviço pode autentic
 
 Gols novos têm prioridade sobre a edição de legendas. Se uma edição falhar temporariamente, o remetente pode atender o próximo gol enquanto aguarda a nova tentativa de edição. O banco registra a primeira leitura de um gol, a primeira tentativa de envio e o horário retornado pelo Telegram.
 
-Durante uma falha temporária do Telegram, o primeiro envio de um gol novo pode confirmar que a publicação voltou a funcionar. O remetente controla a frequência dessas tentativas e respeita o prazo de espera informado pelo Telegram. Enquanto há gols aguardando, o histórico público também permite identificar um placar que já apareceu no canal.
-
-Se o Telegram interromper o envio de um gol antes de retornar o ID, o remetente confere o histórico público do canal. Uma publicação identificada recebe o recibo correspondente. Quando o histórico comprova que o gol ficou sem publicação, ele volta à fila mesmo que nenhuma outra partida tenha marcado. Se a consulta for inconclusiva, o bot tenta conferir novamente.
+Se uma tentativa de envio falhar sem devolver um ID, o bot tenta publicar o gol confirmado novamente após cinco segundos. Outros gols podem ser enviados enquanto ele aguarda. Quando o Telegram pede uma pausa, o bot respeita o prazo informado. Um envio aceito pelo Telegram cuja resposta se perdeu pode aparecer duas vezes no canal. Com o ID confirmado, o bot usa a mesma mensagem para atualizar autor e assistência.
 
 ## Implantação no servidor do bot
 

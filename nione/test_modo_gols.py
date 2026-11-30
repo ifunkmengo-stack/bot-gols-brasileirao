@@ -63,6 +63,35 @@ class SenderTests(unittest.TestCase):
                     sites.only_this_match(db,4)
                 self.assertEqual(selection.call_count, 1)
 
+    def test_503_retries_without_history_and_edits_the_acknowledged_post(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            bot.initial_db(db)
+            now = int(time.time())
+            fixture = json.dumps({"homeTeamName": "Mandante", "awayTeamName": "Visitante"})
+            db.execute("""INSERT INTO games(id,league,home,away,hflag,aflag,h,a,baseline,seen)
+                VALUES('m',?,'Mandante','Visitante','🇧🇷','🇧🇷',2,0,0,?)""",
+                (next(iter(bot.LEAGUES)), now))
+            db.execute("""INSERT INTO selected_games(game,day,kickoff,expires,added,after_goal,fixture)
+                VALUES('m','2026-11-30',?,?,?,0,?)""",(now-60,now+7200,now-60,fixture))
+            db.executemany("INSERT INTO goals(game,h,a,side,scorer) VALUES('m',?,0,'home',?)",
+                           [(1, "Carlos Silva"), (2, "Rui Santos")])
+            telegram = Mock()
+            telegram.call.side_effect = [bot.ApiError(503), {"message_id":41, "date":now},
+                                         {"message_id":42, "date":now+5}, True]
+            with patch.object(time, "time", return_value=now):
+                self.assertTrue(bot.deliver(db, telegram, 1))
+                bot.deliver(db, telegram, 1)
+                self.assertEqual(telegram.call.call_count, 2)
+            with patch.object(time, "time", return_value=now+5):
+                bot.deliver(db, telegram, 1)
+                db.execute("UPDATE goals SET assist='Pedro Souza' WHERE h=1")
+                bot.deliver(db, telegram, 1)
+                bot.deliver(db, telegram, 1)
+            self.assertEqual([v.args[0] for v in telegram.call.call_args_list],
+                             ["sendMessage"]*3 + ["editMessageText"])
+            self.assertEqual(telegram.call.call_args.kwargs["message_id"],42)
+            self.assertEqual(db.execute("SELECT count(*) FROM send_attempts").fetchone()[0],0)
+
     def test_new_goal_and_assist_edit_while_incidents_wait(self):
         with closing(sqlite3.connect(":memory:")) as db:
             bot.initial_db(db)

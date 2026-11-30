@@ -35,15 +35,17 @@ def apply(source):
     patches = [
         ('                reserved = db.execute(f"UPDATE {table} SET uncertain=1 WHERE id=? AND msg IS NULL AND NOT uncertain",key)',
          '                coverage = "" if incident else """ AND (cancelled OR correction IS NOT NULL OR NOT EXISTS (\n                    SELECT 1 FROM goal_channel_coverage c WHERE c.event=goals.id AND c.game=goals.game\n                    AND c.h=goals.h AND c.a=goals.a AND c.side=goals.side))"""\n                reserved = db.execute(f"UPDATE {table} SET uncertain=1 WHERE id=? AND msg IS NULL AND NOT uncertain{coverage}",key)'),
-        ('            # Telegram provides no idempotency key for sendMessage.',
-         '            from canal_publico import hold_new_goal\n'
-         '            if not incident and hold_new_goal(db, row["id"]):\n                recibos.remember_held(db, row, text)\n                released = True\n                continue\n'
-         '            # Telegram provides no idempotency key for sendMessage.'),
         ('                if msg is None and (exc.before_send or 400 <= exc.code < 500):',
-         '                if msg is None and not incident and (exc.code in (0,429) or 500 <= exc.code < 600):\n'
-         '                    from canal_publico import pause_sends\n'
-         '                    pause_sends(db,exc,time.time())\n'
+         '                if exc.code == 429 or exc.retry:\n'
+         '                    tempo_gol.aguardar_telegram(db, time.time(), exc.retry or 60)\n'
+         '                if msg is None and not incident and (exc.code == 0 or 500 <= exc.code < 600) and not exc.retry:\n'
+         '                    LOG.warning("Gol %s sem confirmação do Telegram (HTTP %s); nova tentativa na fila.", row["id"], exc.code)\n'
+         '                    released = True\n                    continue\n'
          '                if msg is None and (exc.before_send or 400 <= exc.code < 500):'),
+        ('                msg = message["message_id"]',
+         '                if not isinstance(message, dict) or type(message.get("message_id")) is not int or message["message_id"] <= 0:\n'
+         '                    raise ApiError(0, "Telegram sem ID de mensagem")\n'
+         '                msg = message["message_id"]'),
         ('JOIN games m ON g.game=m.id WHERE NOT g.uncertain AND (g.msg IS NOT NULL',
          'JOIN games m ON g.game=m.id LEFT JOIN goal_channel_coverage c '
          'ON c.event=g.id AND c.game=g.game AND c.h=g.h AND c.a=g.a AND c.side=g.side '
@@ -79,8 +81,6 @@ def apply(source):
          '            if row["publish_until"] <= time.time():'),
         ('            if posted_at and reconcile_receipts(db,msg,posted_at):',
          '            if posted_at and not incident:\n'
-         '                from canal_publico import acknowledge_send\n'
-         '                acknowledge_send(db, time.time())\n'
          '                db.execute("UPDATE goal_delivery_times SET telegram_date=? WHERE goal_id=?", (posted_at, row["id"]))\n'
          '            if posted_at and reconcile_receipts(db,msg,posted_at):'),
         ('        key = attempt["event"]\n        changed = db.execute(',
@@ -96,16 +96,18 @@ def apply(source):
         ('    inbox=queue.Queue(maxsize=512)\n',
          '    inbox=queue.Queue(maxsize=512)\n'
          '    with db:\n        site_queue.configure_mode(db,LANCES_ATIVOS,int(time.time()))\n'
-         '    LOG.info("Coleta e publicação de lances dos sites: %s.", "ativas" if LANCES_ATIVOS else "pausadas")\n'
-         '    canal_publico.start(path,tg,chat,inbox,include_incidents=LANCES_ATIVOS)\n'),
+         '    LOG.info("Coleta e publicação de lances dos sites: %s.", "ativas" if LANCES_ATIVOS else "pausadas")\n'),
+        ('    released = False\n    rows = db.execute',
+         '    if tempo_gol.telegram_em_pausa(db, time.time()):\n        return True\n'
+         '    released = tempo_gol.retomar_envios(db, time.time())\n    rows = db.execute'),
         ('def deliver(db, tg, chat):\n', 'def deliver(db, tg, chat):\n    import recibos\n    import tempo_gol\n'),
         ('(table,row["id"],int(time.time())))\n        posted_at = None',
-         '(table,row["id"],int(time.time())))\n                recibos.remember(db,table,row["id"],text)\n                tempo_gol.sending(db,table,row["id"])\n        posted_at = None'),
+         '(table,row["id"],int(time.time())))\n                if incident:\n                    recibos.remember(db,table,row["id"],text)\n                tempo_gol.sending(db,table,row["id"])\n        posted_at = None'),
         ('if kind in ("live","detail","push","names","decisions","external"):',
          'if kind in ("live","detail","push","names","decisions","external","receipt_ready"):'),
         ("    from tempo_real import MatchStream\n",
          "    from tempo_real import MatchStream\n"
-         "    import site_queue\n    import premier\n    import canal_publico\n    import ws_recuperacao\n"
+         "    import site_queue\n    import premier\n    import ws_recuperacao\n"
          '    premier.start(path, os.environ["GOAL_API_KEY"])\n'),
         ('threading.Thread(target=stream.run,daemon=True)',
          'threading.Thread(target=ws_recuperacao.run,args=(stream,os.environ["GOAL_API_KEY"]),daemon=True)'),

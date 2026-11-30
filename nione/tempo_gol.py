@@ -1,4 +1,5 @@
 """Record when a selected goal first reaches the bot and when a real send begins."""
+import math
 import time
 
 
@@ -24,3 +25,28 @@ def sending(db, kind, key):
         db.execute("""INSERT INTO goal_delivery_times(goal_id,first_attempt) VALUES(?,?)
             ON CONFLICT(goal_id) DO UPDATE SET first_attempt=coalesce(first_attempt,excluded.first_attempt)""",
             (key, int(time.time())))
+
+
+def aguardar_telegram(db, now, seconds):
+    with db:
+        db.execute("""INSERT INTO meta(key,value) VALUES('goal_write_retry_after',?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            WHERE CAST(excluded.value AS INTEGER)>CAST(value AS INTEGER)""",
+            (str(math.ceil(now + seconds)),))
+
+
+def telegram_em_pausa(db, now):
+    return db.execute("""SELECT 1 FROM meta WHERE key='goal_write_retry_after'
+        AND CAST(value AS INTEGER)>?""", (now,)).fetchone() is not None
+
+
+def retomar_envios(db, now):
+    # A reserva precede o POST. Também cobre uma queda do processo antes do recibo.
+    tentativas = db.execute("""SELECT g.id, a.attempted_at FROM selected_goals g
+        JOIN send_attempts a ON a.event=g.id AND a.kind='goals'
+        WHERE g.uncertain AND g.msg IS NULL AND NOT g.cancelled
+        AND g.review_at IS NULL AND g.correction IS NULL""").fetchall()
+    with db:
+        db.executemany("UPDATE goals SET uncertain=0 WHERE id=? AND msg IS NULL",
+                       [(event,) for event, attempted in tentativas if now >= attempted + 5])
+    return bool(tentativas)
