@@ -103,6 +103,19 @@ class SaudeAntesDeReenviar(unittest.TestCase):
             self.assertFalse(canal_publico.hold_new_goal(self.db, event))
             self.assertIsNone(self.db.execute("SELECT value FROM meta WHERE key='goal_proven_retry'").fetchone())
 
+    def test_proved_absence_does_not_wait_two_minutes_after_failed_send(self):
+        import canal_publico
+        from unittest.mock import Mock
+
+        event, attempted = self.db.execute("SELECT event,attempted_at FROM send_attempts").fetchone()
+        row = {"event": event, "attempted_at": attempted}
+        canal_publico.pause_sends(self.db, TelegramError(503), attempted)
+        with patch.object(canal_publico, "_active_receipts", (Mock(is_alive=lambda: True), self.health)):
+            self.now = attempted + recibos.GRACE + 1
+            self.assertFalse(self.health.permit(self.db, row, attempted + recibos.GRACE - 1))
+            self.assertTrue(self.health.permit(self.db, row, self.now))
+            self.assertFalse(self.health.permit(self.db, row, self.now))
+
     def test_no_probe_for_inconclusive_or_positive_evidence(self):
         self.decision = None
         self.assertFalse(self.cycle())

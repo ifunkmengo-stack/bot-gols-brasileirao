@@ -125,7 +125,8 @@ class RetryHealth:
         # channel inspection has established absence. One controlled real write
         # can establish recovery even when getMe itself is returning 503.
         if (cooldown and _active_receipts and _active_receipts[1] is self
-                and now - row["attempted_at"] >= 120 and 0 <= now - proof_started <= 10):
+                and proof_started >= row["attempted_at"] + recibos.GRACE
+                and 0 <= now - proof_started <= 10):
             deadlines = dict(db.execute("""SELECT key,CAST(value AS INTEGER) FROM meta
                 WHERE key IN ('goal_write_retry_after','goal_first_send_after')"""))
             if (now >= deadlines.get('goal_write_retry_after', 0)
