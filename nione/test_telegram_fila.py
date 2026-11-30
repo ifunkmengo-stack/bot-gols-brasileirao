@@ -1,9 +1,27 @@
 import unittest
+from unittest.mock import Mock
 
-from telegram_fila import EditRetries, order
+from telegram_fila import EditRetries, apply_monitor, order
 
 
 class EditTests(unittest.TestCase):
+    def test_restarted_monitor_drains_pending_delivery_without_feed_event(self):
+        # Exercise the same scheduling patch used to build the image.
+        monitor = """def monitor(db,tg,chat):
+    delivery_pending = False
+    batch_size = 0
+    retry = 0
+    for now in range(100, 110):
+        if (delivery_pending or retry) and now>=retry:
+            delivery_pending = deliver(db,tg,chat)
+"""
+        deliver = Mock(side_effect=[True, False])
+        namespace = {"deliver": deliver}
+        exec(apply_monitor(monitor), namespace)
+        namespace["monitor"]("banco", "telegram", "canal")
+        self.assertEqual(deliver.call_count, 2)
+        self.assertEqual(deliver.call_args_list[0], deliver.call_args_list[1])
+
     def test_retry_wakes_when_idle_and_isolated_by_message(self):
         queue = EditRetries()
         queue.defer(401, 100)

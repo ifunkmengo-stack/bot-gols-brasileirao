@@ -36,6 +36,14 @@ def order(rows, alerts):
     return sorted([*rows, *alerts], key=priority)
 
 
+def replace_once(source, replacements):
+    for old, new in replacements:
+        if source.count(old) != 1:
+            raise ValueError("Versão incompatível com a fila de edições: " + old.splitlines()[0])
+        source = source.replace(old, new, 1)
+    return source
+
+
 def apply(source):
     # Applied after integrar.apply's existing receipt and penalty patches.
     old_order = ('    urgent = [r for r in alerts if r["kind"] == "penalty" and r["msg"] is None]\n'
@@ -68,17 +76,20 @@ def apply(source):
         ('        with db:\n            db.execute(f"UPDATE {table} SET msg=?,sent=?,uncertain=0',
          '        edit_retries.forget(msg)\n'
          '        with db:\n            db.execute(f"UPDATE {table} SET msg=?,sent=?,uncertain=0'),
+    ]
+    source = apply_monitor(replace_once(source, replacements))
+    ast.parse(source)
+    return source
+
+
+def apply_monitor(source):
+    return replace_once(source, [
         ('    delivery_pending = False\n    batch_size = 0',
          '    from telegram_fila import EditRetries\n'
          '    edit_retries = EditRetries()\n'
-         '    delivery_pending = False\n    batch_size = 0'),
+         '    # O banco pode ter gols pendentes desde antes do reinício.\n'
+         '    delivery_pending = True\n    batch_size = 0'),
         ('if (delivery_pending or retry) and now>=retry:',
          'if (delivery_pending or retry or edit_retries.due(now)) and now>=retry:'),
         ('delivery_pending = deliver(db,tg,chat)', 'delivery_pending = deliver(db,tg,chat,edit_retries)'),
-    ]
-    for old, new in replacements:
-        if source.count(old) != 1:
-            raise ValueError("Versão incompatível com a fila de edições: " + old.splitlines()[0])
-        source = source.replace(old, new, 1)
-    ast.parse(source)
-    return source
+    ])
