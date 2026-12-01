@@ -1,5 +1,5 @@
 FROM nione-goalbot:marcas-20261128
 USER root
-COPY --chmod=0444 restaurar_sabado.py integrar.py cobertura_ao_vivo.py telegram_fila.py premier.py /app/
+COPY --chmod=0444 legenda_canal.py restaurar_sabado.py integrar.py cobertura_ao_vivo.py telegram_fila.py premier.py /app/
 RUN python /app/restaurar_sabado.py
 USER 10001:10001

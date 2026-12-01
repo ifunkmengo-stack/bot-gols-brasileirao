@@ -27,7 +27,27 @@ def restore(path):
          '    if row["sent"] and row["sent"].startswith("🚨 "):\n'
          '        if "penalty_goal" in row.keys() and row["penalty_goal"]:\n            author += " (pênalti)"'),
     ])
+    source = aplicar_legenda(source)
     path.write_text(source, encoding="utf-8")
+
+
+def aplicar_legenda(source):
+    return changed(source, [
+        ('def caption(row, players=(), clubs=None, totals=(0, 0)):',
+         'from legenda_canal import RODAPE, fase_partida, legenda\n\n'
+         'def caption(row, players=(), clubs=None, totals=(0, 0), phase=""):'),
+        ('    if row["sent"] and row["sent"].startswith("🚨 "):',
+         '    sent = row["sent"] if "sent" in row.keys() else None\n'
+         '    if not sent or sent.endswith(RODAPE):\n'
+         '        return legenda(row, home, away, author, helper, LEAGUES[row["league"]]["title"], phase)\n'
+         '    if sent.startswith("🚨 "):'),
+        ('fixtures[game] = players, clubs, match_tallies(goals, players)',
+         'fixtures[game] = players, clubs, match_tallies(goals, players), fase_partida(fixture)'),
+        ('players, clubs, totals = fixtures[game]', 'players, clubs, totals, phase = fixtures[game]'),
+        ('text = caption(row, players, clubs, totals.get(row["id"], (0, 0)))',
+         'text = caption(row, players, clubs, totals.get(row["id"], (0, 0)), phase)'),
+    ])
+
 
 
 if __name__ == "__main__":
