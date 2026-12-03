@@ -34,11 +34,11 @@ def restore(path):
 def aplicar_legenda(source):
     return changed(source, [
         ('def caption(row, players=(), clubs=None, totals=(0, 0)):',
-         'from legenda_canal import RODAPE, fase_partida, legenda\n\n'
+         'from legenda_canal import RODAPE, RODAPE_ANTERIOR, fase_partida, legenda\n\n'
          'def caption(row, players=(), clubs=None, totals=(0, 0), phase=""):'),
         ('    if row["sent"] and row["sent"].startswith("🚨 "):',
          '    sent = row["sent"] if "sent" in row.keys() else None\n'
-         '    if not sent or sent.endswith(RODAPE):\n'
+         '    if not sent or sent.endswith((RODAPE, RODAPE_ANTERIOR)):\n'
          '        return legenda(row, home, away, author, helper, LEAGUES[row["league"]]["title"], phase)\n'
          '    if sent.startswith("🚨 "):'),
         ('fixtures[game] = players, clubs, match_tallies(goals, players)',

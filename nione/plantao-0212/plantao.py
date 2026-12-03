@@ -99,6 +99,8 @@ def setup(db, agenda):
     create table if not exists players(game text,player_id text,name text,primary key(game,player_id));
     """)
     with db:
+        if "own_goal" not in {r[1] for r in db.execute("pragma table_info(goals)")}:
+            db.execute("alter table goals add column own_goal integer not null default 0")
         for f in fs:
             kick=stamp(f["kickoffUtc"])
             if dt.datetime.fromtimestamp(kick,BRT).date().isoformat()!=DAY:
@@ -182,14 +184,19 @@ def ingest(db,f,now):
         earlier=(eh,ea)
         if not side:continue
         scorer,assist=(player(db,game,e,side,role) for role in ("scorer","assist"))
+        own_marker = r"\s*\((?:o\.?g\.?|own goal|gol contra)\)\s*$"
+        raw_name = e.get(side+"Scorer") or e.get(side+"_scorer") or ""
+        own = bool(re.search(own_marker, raw_name, re.I) or str(e.get("info")).casefold() in {"own goal","own_goal","gol contra"})
+        if own and scorer:
+            scorer = re.sub(own_marker, "", scorer, flags=re.I).strip() or None
         penalty=int(str(e.get("info") or "").lower() in ("penalty","penalty goal","penalty kick"))
         if existing:
             if stale and scorer and existing["scorer"] and existing["scorer"]!=scorer:continue
-            db.execute("update goals set scorer=coalesce(?,scorer),assist=coalesce(?,assist),penalty=max(penalty,?) where id=?",
-                       (scorer,assist,penalty,existing["id"]))
+            db.execute("update goals set scorer=coalesce(?,scorer),assist=coalesce(?,assist),penalty=max(penalty,?),own_goal=max(own_goal,?) where id=?",
+                       (scorer,assist,penalty,own,existing["id"]))
         else:
-            db.execute("insert into goals(game,h,a,side,scorer,assist,penalty,observed) values(?,?,?,?,?,?,?,?)",
-                       (game,eh,ea,side,scorer,assist,penalty,now))
+            db.execute("insert into goals(game,h,a,side,scorer,assist,penalty,own_goal,observed) values(?,?,?,?,?,?,?,?,?)",
+                       (game,eh,ea,side,scorer,assist,penalty,own,now))
     if status in END and not stale and f.get("_detail") and valid and (h+a==0 or len(events)==h+a):
         db.execute("update selected_games set confirmed_final=1 where game=?",(game,))
 
@@ -207,14 +214,14 @@ def text_for(db,r):
                 f"🏆 {title}"+(f" | {stage}" if stage else "")+"\n\n📸 Reprodução\n🔔 Compartilhe e siga o canal !")
     helper=r["assist"]
     def count(role):
-        return db.execute(f"select count(*) from goals where game=? and side=? and {role}=? and not cancelled and h+a<=?",
+        return db.execute(f"select count(*) from goals where game=? and side=? and {role}=? and not own_goal and not cancelled and h+a<=?",
                           (r["game"],r["side"],r[role],r["h"]+r["a"])).fetchone()[0]
-    n=count("scorer") if r["scorer"] else 0
+    n=count("scorer") if r["scorer"] and not r["own_goal"] else 0
     if n>=2:author+=" "+{3:"🎩 HAT-TRICK",4:"🃏 PÔQUER",5:"🖐️ MANITA"}.get(n,f"({n})")
     n=count("assist") if helper else 0
     if n>=2:helper+=f" ({n})"
     return legenda({"hflag":flag,"aflag":flag,"side":r["side"],"h":r["h"],"a":r["a"],
-                    "penalty_goal":r["penalty"]},home,away,author,helper,title,stage)
+                    "penalty_goal":r["penalty"], "own_goal":r["own_goal"], "sent":r["sent"]},home,away,author,helper,title,stage)
 
 def status_event(db,key,val):
     with db:meta(db,key,val)
@@ -350,11 +357,11 @@ def deliver(db,net):
             with db:db.execute("update goals set uncertain=1,attempted=?,attempt_text=?,retry=? where id=?",(now,text,now+8,key))
         try:
             if new:
-                result=net.telegram("sendMessage",chat_id=CHAT,text=text)
+                result=net.telegram("sendMessage",chat_id=CHAT,text=text,link_preview_options={"is_disabled":True})
                 mid=result.get("message_id")
                 if not isinstance(mid,int) or mid<1:raise Remote(0)
             else:
-                mid=r["msg"];net.telegram("editMessageText",chat_id=CHAT,message_id=mid,text=text)
+                mid=r["msg"];net.telegram("editMessageText",chat_id=CHAT,message_id=mid,text=text,link_preview_options={"is_disabled":True})
         except Remote as error:
             if not new and error.code==400 and "message is not modified" in error.description.lower():
                 pass

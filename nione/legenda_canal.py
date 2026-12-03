@@ -2,7 +2,8 @@
 import re
 import unicodedata
 
-RODAPE = "🔔 Compartilhe e siga o canal !"
+RODAPE_ANTERIOR = "🔔 Compartilhe e siga o canal !"
+RODAPE = "🇧🇷 Siga também o Arena Gols Brasil:\nhttps://whatsapp.com/channel/0029Vb6weGSCRs1mHOpiam1O"
 FASES = {
     "round of 16": "Oitavas de final", "last 16": "Oitavas de final",
     "1/8 finals": "Oitavas de final", "1/8 final": "Oitavas de final",
@@ -43,10 +44,19 @@ def legenda(row, home, away, author, helper, league, phase=""):
     home = clube(home, row["hflag"])
     away = clube(away, row["aflag"])
     flag, team = (row["hflag"], home) if row["side"] == "home" else (row["aflag"], away)
-    if "penalty_goal" in row.keys() and row["penalty_goal"]:
+    if "own_goal" in row.keys() and row["own_goal"]:
+        author += " (gol contra)"
+        helper = None
+    elif "penalty_goal" in row.keys() and row["penalty_goal"]:
         author += " (pênalti)"
     players = f"⚽️ {author}" + (f" 🥾 {helper}" if helper else "")
-    competition = f"🏆 {league}" + (f" | {phase}" if phase else "")
-    return (f"{flag} GOL DO {team.upper()}!\n{players}\n"
-            f"{row['hflag']} {home} {row['h']}x{row['a']} {away} {row['aflag']}\n"
-            f"{competition}\n\n📸 Reprodução\n{RODAPE}")
+    heading = f"{flag} GOL DO {team.upper()}!\n{players}\n"
+    def score(separator):
+        return f"{row['hflag']} {home} {row['h']}{separator}{row['a']} {away} {row['aflag']}"
+    sent = row["sent"] if "sent" in row.keys() else None
+    if sent and sent.endswith(RODAPE_ANTERIOR):
+        competition = f"🏆 {league}" + (f" | {phase}" if phase else "")
+        previous = f"{heading}{score('x')}\n{competition}\n\n📸 Reprodução\n{RODAPE_ANTERIOR}"
+        if previous == sent:
+            return sent
+    return f"{heading}{score(' x ')}\n🏆 {league} 📸 Reprodução\n\n{RODAPE}"

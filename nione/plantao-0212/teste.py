@@ -35,4 +35,23 @@ class Recovery(unittest.TestCase):
             p.ingest(self.db,dict(self.f,id=f["id"]),int(p.stamp(f["kickoffUtc"]))+10)
         p.deliver(self.db,self.net)
         self.assertEqual(self.net.telegram.call_count,24)
+
+    def test_gol_contra_com_nome_da_escalacao(self):
+        f=next(f for f in self.agenda["fixtures"] if f["homeTeamName"]=="Athletico-PR")
+        now=int(p.stamp(f["kickoffUtc"]))+3600
+        event=dict(type="GOAL",score="1 - 1",awayScorer="G. Benavidez (o.g.)",awayScorerId="42")
+        update=dict(id=f["id"],matchStatus="LIVE",homeTeamScore=1,awayTeamScore=0)
+        p.ingest(self.db,update,now)
+        update["awayTeamScore"]=1
+        p.ingest(self.db,update,now)
+        p.deliver(self.db,self.net)
+        update.update(events=[event],lineups=[dict(playerKey="42",lineupPlayer="Gastón Benavídez")])
+        p.ingest(self.db,update,now)
+        p.deliver(self.db,self.net)
+        call=self.net.telegram.call_args
+        self.assertEqual(call.args,("editMessageText",))
+        self.assertEqual(call.kwargs["message_id"],760)
+        self.assertEqual(call.kwargs["text"],"🇧🇷 GOL DO SÃO PAULO!\n⚽️ Gastón Benavídez (gol contra)\n"
+                         "🇧🇷 Athletico-PR 1 x 1 São Paulo 🇧🇷\n🏆 Brasileirão Série A 📸 Reprodução\n\n"
+                         "🇧🇷 Siga também o Arena Gols Brasil:\nhttps://whatsapp.com/channel/0029Vb6weGSCRs1mHOpiam1O")
 if __name__=="__main__":unittest.main()

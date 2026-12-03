@@ -363,7 +363,7 @@ def coverage_in_pages(pages, chat, row):
 
 
 def competition(text):
-    names = [club_key(line.strip()[1:].removesuffix(" | 📸 Reprodução"))
+    names = [club_key(line.strip()[1:].removesuffix(" 📸 Reprodução").removesuffix(" |"))
              for line in text.splitlines() if line.strip().startswith("🏆")]
     if len(names) != 1:
         return None
