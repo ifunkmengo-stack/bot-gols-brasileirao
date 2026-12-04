@@ -1,4 +1,4 @@
-"""Plantão de gols restrito às partidas autorizadas de 02/12/2026."""
+"""Plantão de gols restrito às partidas da seleção autorizada."""
 import datetime as dt
 import fcntl
 import json
@@ -22,19 +22,26 @@ BASE = Path(__file__).parent
 DB = Path(os.getenv("PLANTAO_DB", "/state/gols.sqlite3"))
 CHANNEL = "legendaskwkwkek"
 CHAT = -1003298645936
-DAY = "2026-12-02"
+DAY = os.getenv("PLANTAO_DAY", "2026-12-02")
+EXPECTED_FIXTURES = int(os.getenv("PLANTAO_FIXTURES", "24"))
 BRT = ZoneInfo("America/Sao_Paulo")
 LOG = logging.getLogger("plantao")
 LEAGUES = {
     "Premier League": ("Premier League", "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"),
     "La Liga": ("LaLiga", "🇪🇸"), "DFB Pokal": ("Copa da Alemanha", "🇩🇪"),
     "Serie A": ("Brasileirão Série A", "🇧🇷"), "Copa Argentina": ("Copa Argentina", "🇦🇷"),
+    "Bundesliga": ("Bundesliga", "🇩🇪"), "Ligue 1": ("Ligue 1", "🇫🇷"),
+    "Primeira Liga": ("Liga Portugal", "🇵🇹"), "Saudi League": ("Sauditão", "🇸🇦"),
+    "Copa do Brasil U20": ("Copa do Brasil Sub-20", "🇧🇷"),
     "Coppa Italia": ("Coppa Italia", "🇮🇹"),
 }
 CLUBS = {"Sao Paulo":"São Paulo","Gremio":"Grêmio","Vitoria":"Vitória","Atletico-MG":"Atlético-MG",
          "Botafogo RJ":"Botafogo","Flamengo RJ":"Flamengo","Chapecoense-SC":"Chapecoense",
          "Bragantino":"RB Bragantino","Atl. Madrid":"Atlético de Madrid","Hull":"Hull City",
          "Nottingham":"Nottingham Forest","Leeds":"Leeds United","Manchester Utd":"Manchester United",
+         "Bayern Munich":"Bayern de Munique", "AS Roma":"Roma", "Alaves":"Alavés", "Sporting CP":"Sporting",
+         "Maritimo":"Marítimo", "Atletico-MG U20":"Atlético-MG", "Palmeiras U20":"Palmeiras",
+         "Al Nassr":"Al-Nassr", "Al Qadsiah":"Al-Qadsiah",
          "Dortmund":"Borussia Dortmund"}
 END = {"FINISHED","CANCELLED","ABANDONED","POSTPONED"}
 ACTIVE = {"LIVE","FINISHED","HALF_TIME","BREAK","EXTRA_TIME","IN_PLAY"}
@@ -84,7 +91,7 @@ def meta(db,key,value):
 
 def setup(db, agenda):
     fs=agenda["fixtures"]
-    if agenda["day"]!=DAY or len(fs)!=24 or len({f["id"] for f in fs})!=24 or len({str(f["apiId"]) for f in fs})!=24:
+    if agenda["day"]!=DAY or len(fs)!=EXPECTED_FIXTURES or len({f["id"] for f in fs})!=EXPECTED_FIXTURES or len({str(f["apiId"]) for f in fs})!=EXPECTED_FIXTURES:
         raise ValueError("Seleção incompatível")
     db.executescript("""
     pragma journal_mode=WAL;
@@ -204,6 +211,8 @@ def text_for(db,r):
     f=json.loads(r["fixture"])
     base,_,phase=f["leagueName"].partition(" - ")
     title,flag=LEAGUES[base]
+    if f.get("leagueId")=="cmr77dvpd006yrx06zig7907g":
+        title,flag="Serie A","🇮🇹"
     stage=fase_partida({"stageName":phase}) if phase else ""
     if title=="Brasileirão Série A":stage="38ª rodada"
     home,away=[CLUBS.get(f[k],f[k]) for k in ("homeTeamName","awayTeamName")]
@@ -337,7 +346,8 @@ def deliver(db,net):
     pause=db.execute("select value from meta where key='telegram_resume'").fetchone()
     if pause and now<int(pause[0]):return
     rows=db.execute("""select g.*,s.fixture,s.h current_h,s.a current_a from goals g join selected_games s on s.game=g.game
-        where g.retry<=? and (not g.cancelled or g.msg is not null or g.uncertain)
+        where g.retry<=? and (g.msg is not null or g.uncertain or g.h+g.a>coalesce(json_extract(s.fixture,'$.goalsBeforeSelection'),0))
+        and (not g.cancelled or g.msg is not null or g.uncertain)
         order by (g.msg is not null),g.uncertain,g.id""",(now,)).fetchall()
     for r in rows:
         key=r["id"];text=text_for(db,r)

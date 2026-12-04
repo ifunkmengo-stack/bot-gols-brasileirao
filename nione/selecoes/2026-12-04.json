@@ -1,0 +1,71 @@
+{
+  "day": "2026-12-04",
+  "fixtures": [
+    {
+      "id": "cmu74i9oeooapqu07bho2uoie",
+      "apiId": "825219",
+      "kickoffUtc": "2026-12-04T17:30:00.000Z",
+      "leagueName": "Saudi League",
+      "leagueId": "cmr77dvw600b9rx06euixf818",
+      "homeTeamName": "Al Nassr",
+      "awayTeamName": "Al Qadsiah",
+      "goalsBeforeSelection": 1
+    },
+    {
+      "id": "cmu74jlomp3k3qu071pbio17o",
+      "apiId": "809364",
+      "kickoffUtc": "2026-12-04T19:30:00.000Z",
+      "leagueName": "Bundesliga",
+      "leagueId": "cmr77dvgm0002rx06rt2uqxii",
+      "homeTeamName": "Bayern Munich",
+      "awayTeamName": "Paderborn",
+      "goalsBeforeSelection": 1
+    },
+    {
+      "id": "cmu74jns3p49jqu075rqvxn9w",
+      "apiId": "810022",
+      "kickoffUtc": "2026-12-04T19:45:00.000Z",
+      "leagueName": "Ligue 1",
+      "leagueId": "cmr77dvqg007crx06q1kaceyo",
+      "homeTeamName": "Toulouse",
+      "awayTeamName": "PSG"
+    },
+    {
+      "id": "cmu74jwv8p73oqu07gugffu1j",
+      "apiId": "807984",
+      "kickoffUtc": "2026-12-04T19:45:00.000Z",
+      "leagueName": "Serie A",
+      "leagueId": "cmr77dvpd006yrx06zig7907g",
+      "homeTeamName": "Bologna",
+      "awayTeamName": "AS Roma"
+    },
+    {
+      "id": "cmu74jtv5p5y2qu07xarhj6m5",
+      "apiId": "798946",
+      "kickoffUtc": "2026-12-04T20:00:00.000Z",
+      "leagueName": "La Liga",
+      "leagueId": "cmr77dvnt006nrx063v3w622e",
+      "homeTeamName": "Alaves",
+      "awayTeamName": "Espanyol"
+    },
+    {
+      "id": "cmu74juftp68bqu07xxbvvxv6",
+      "apiId": "803756",
+      "kickoffUtc": "2026-12-04T20:15:00.000Z",
+      "leagueName": "Primeira Liga",
+      "leagueId": "cmr77dvun00adrx06xz20yfxe",
+      "homeTeamName": "Sporting CP",
+      "awayTeamName": "Maritimo"
+    },
+    {
+      "id": "cmwlx3ezucd9zod08pysgm99l",
+      "apiId": "870016",
+      "kickoffUtc": "2026-12-04T23:00:00.000Z",
+      "leagueName": "Copa do Brasil U20 - Final",
+      "leagueId": "cmr77dvwx00cnrx06mnrx9qel",
+      "homeTeamName": "Palmeiras U20",
+      "awayTeamName": "Atletico-MG U20"
+    }
+  ],
+  "timezone": "America/Sao_Paulo"
+}
