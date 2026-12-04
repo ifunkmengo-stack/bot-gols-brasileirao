@@ -1,0 +1,222 @@
+{
+  "day": "2026-12-02",
+  "timezone": "America/Sao_Paulo",
+  "fixtures": [
+    {
+      "id": "cmvzzsgvzht63lj073zo6z3cm",
+      "apiId": "865568",
+      "leagueId": "cmr77dvgm0003rx06nnbqia6t",
+      "leagueName": "DFB Pokal - 1/8-finals",
+      "homeTeamName": "Bayer Leverkusen",
+      "awayTeamName": "RB Leipzig",
+      "kickoffUtc": "2026-12-02T17:00:00.000Z"
+    },
+    {
+      "id": "cmu75lku04xyvkm08gofltde3",
+      "apiId": "799034",
+      "leagueId": "cmr77dvnt006nrx063v3w622e",
+      "leagueName": "La Liga",
+      "homeTeamName": "Real Sociedad",
+      "awayTeamName": "Real Madrid",
+      "kickoffUtc": "2026-12-02T18:00:00.000Z"
+    },
+    {
+      "id": "cmu74jgg6p1zlqu0711ljv4dg",
+      "apiId": "812776",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Liverpool",
+      "awayTeamName": "Sunderland",
+      "kickoffUtc": "2026-12-02T19:30:00.000Z"
+    },
+    {
+      "id": "cmu74jgfnp1zfqu07upr91edd",
+      "apiId": "812773",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Chelsea",
+      "awayTeamName": "Crystal Palace",
+      "kickoffUtc": "2026-12-02T19:30:00.000Z"
+    },
+    {
+      "id": "cmu74jgg3p1zjqu070bn25xt5",
+      "apiId": "812775",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Hull",
+      "awayTeamName": "Nottingham",
+      "kickoffUtc": "2026-12-02T19:30:00.000Z"
+    },
+    {
+      "id": "cmu74jggap1znqu07fll1mdll",
+      "apiId": "812777",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Manchester City",
+      "awayTeamName": "Leeds",
+      "kickoffUtc": "2026-12-02T19:30:00.000Z"
+    },
+    {
+      "id": "cmv6c579vgssco207col7fjgw",
+      "apiId": "865572",
+      "leagueId": "cmr77dvgm0003rx06nnbqia6t",
+      "leagueName": "DFB Pokal - 1/8-finals",
+      "homeTeamName": "Eintracht Frankfurt",
+      "awayTeamName": "Dortmund",
+      "kickoffUtc": "2026-12-02T19:45:00.000Z"
+    },
+    {
+      "id": "cmu74jg26p1vequ07v1lbou7a",
+      "apiId": "854712",
+      "leagueId": "cmr77dvpd006xrx068552obpr",
+      "leagueName": "Coppa Italia - 1/8-finals",
+      "homeTeamName": "Como",
+      "awayTeamName": "Cremonese",
+      "kickoffUtc": "2026-12-02T20:00:00.000Z"
+    },
+    {
+      "id": "cmu74jgflp1zdqu07aedcekbp",
+      "apiId": "812772",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Brentford",
+      "awayTeamName": "Arsenal",
+      "kickoffUtc": "2026-12-02T20:15:00.000Z"
+    },
+    {
+      "id": "cmu74jggcp1zpqu07ctplln3e",
+      "apiId": "812778",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Newcastle",
+      "awayTeamName": "Manchester Utd",
+      "kickoffUtc": "2026-12-02T20:15:00.000Z"
+    },
+    {
+      "id": "cmu74jg59p1wwqu076cfc7872",
+      "apiId": "812770",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Aston Villa",
+      "awayTeamName": "Everton",
+      "kickoffUtc": "2026-12-02T20:15:00.000Z"
+    },
+    {
+      "id": "cmu74jgfip1zbqu07vmm63xui",
+      "apiId": "812771",
+      "leagueId": "cmr77dvkr005nrx06lp7rvp49",
+      "leagueName": "Premier League",
+      "homeTeamName": "Bournemouth",
+      "awayTeamName": "Brighton",
+      "kickoffUtc": "2026-12-02T20:15:00.000Z"
+    },
+    {
+      "id": "cmu75lkth4xyjkm08twpwebli",
+      "apiId": "799028",
+      "leagueId": "cmr77dvnt006nrx063v3w622e",
+      "leagueName": "La Liga",
+      "homeTeamName": "Barcelona",
+      "awayTeamName": "Atl. Madrid",
+      "kickoffUtc": "2026-12-02T20:30:00.000Z"
+    },
+    {
+      "id": "cmwjzx4mn51buod08bw7pr5kq",
+      "apiId": "867472",
+      "leagueId": "cmr77dvtc0094rx067dgsgk4m",
+      "leagueName": "Copa Argentina - Final",
+      "homeTeamName": "Boca Juniors",
+      "awayTeamName": "Platense",
+      "kickoffUtc": "2026-12-02T23:00:00.000Z"
+    },
+    {
+      "id": "cmu74jgi3p209qu076aia8lxs",
+      "apiId": "714731",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Santos",
+      "awayTeamName": "Botafogo RJ",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jggqp203qu074xwdgj3a",
+      "apiId": "714728",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Gremio",
+      "awayTeamName": "Mirassol",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jggjp1zvqu07xxf0w583",
+      "apiId": "714724",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Bahia",
+      "awayTeamName": "Atletico-MG",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jgi1p207qu07mzttk687",
+      "apiId": "714730",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Remo",
+      "awayTeamName": "Corinthians",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jgghp1ztqu073hcab9zg",
+      "apiId": "714723",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Athletico-PR",
+      "awayTeamName": "Sao Paulo",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jggnp1zzqu07cqpc0jzj",
+      "apiId": "714726",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Cruzeiro",
+      "awayTeamName": "Internacional",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jggop201qu077mt6zxjp",
+      "apiId": "714727",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Flamengo RJ",
+      "awayTeamName": "Chapecoense-SC",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jghyp205qu07etly3bwz",
+      "apiId": "714729",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Palmeiras",
+      "awayTeamName": "Coritiba",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jgglp1zxqu077xozw0g9",
+      "apiId": "714725",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Bragantino",
+      "awayTeamName": "Fluminense",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    },
+    {
+      "id": "cmu74jgi5p20bqu07acz37m7w",
+      "apiId": "714732",
+      "leagueId": "cmr77dvww00bfrx061thkr8z4",
+      "leagueName": "Serie A",
+      "homeTeamName": "Vasco",
+      "awayTeamName": "Vitoria",
+      "kickoffUtc": "2026-12-03T00:30:00.000Z"
+    }
+  ]
+}
