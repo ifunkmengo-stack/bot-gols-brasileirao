@@ -11,6 +11,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import unicodedata
+from urllib.parse import urlencode
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -108,6 +110,10 @@ def setup(db, agenda):
     with db:
         if "own_goal" not in {r[1] for r in db.execute("pragma table_info(goals)")}:
             db.execute("alter table goals add column own_goal integer not null default 0")
+        columns = {r[1] for r in db.execute("pragma table_info(goals)")}
+        for role in ("scorer", "assist"):
+            if role+"_key" not in columns:
+                db.execute(f"alter table goals add column {role}_key text")
         for f in fs:
             kick=stamp(f["kickoffUtc"])
             if dt.datetime.fromtimestamp(kick,BRT).date().isoformat()!=DAY:
@@ -123,20 +129,30 @@ def setup(db, agenda):
 def sane_name(name):
     return name.strip() if isinstance(name,str) and name.strip() not in ("","?","-") else None
 
+def display_name(raw):
+    name = sane_name(raw)
+    if not name or "." in name or re.search(r"(?:^|\s)[A-ZÀ-ÖØ-Þ](?:\s|$)", name):
+        return None
+    return name
+
+def event_key(event, side, role):
+    key = event.get(side+role.title()+"Id") or event.get(side+"_"+role+"_id")
+    return str(key) if key else None
+
 def register_players(db,game,items):
     for p in items:
         pid=p.get("playerKey") or p.get("player_key")
         name=sane_name(p.get("lineupPlayer") or p.get("lineup_player"))
-        if pid and name:
+        if pid and display_name(name):
             db.execute("insert or replace into players values(?,?,?)",(game,str(pid),name))
 
 def player(db,game,event,side,role):
     role_key=side+role.title()
-    pid=event.get(role_key+"Id") or event.get(side+"_"+role+"_id")
+    pid=event_key(event,side,role)
     name=sane_name(event.get(role_key) or event.get(side+"_"+role))
     if pid:
         found=db.execute("select name from players where game=? and player_id=?",(game,str(pid))).fetchone()
-        if found: return found[0]
+        if found and display_name(found[0]): return found[0]
     return name
 
 def ingest(db,f,now):
@@ -197,13 +213,14 @@ def ingest(db,f,now):
         if own and scorer:
             scorer = re.sub(own_marker, "", scorer, flags=re.I).strip() or None
         penalty=int(str(e.get("info") or "").lower() in ("penalty","penalty goal","penalty kick"))
+        scorer_key,assist_key=(event_key(e,side,role) for role in ("scorer","assist"))
         if existing:
             if stale and scorer and existing["scorer"] and existing["scorer"]!=scorer:continue
-            db.execute("update goals set scorer=coalesce(?,scorer),assist=coalesce(?,assist),penalty=max(penalty,?),own_goal=max(own_goal,?) where id=?",
-                       (scorer,assist,penalty,own,existing["id"]))
+            db.execute("update goals set scorer=coalesce(?,scorer),assist=coalesce(?,assist),penalty=max(penalty,?),own_goal=max(own_goal,?),scorer_key=coalesce(?,scorer_key),assist_key=coalesce(?,assist_key) where id=?",
+                       (scorer,assist,penalty,own,scorer_key,assist_key,existing["id"]))
         else:
-            db.execute("insert into goals(game,h,a,side,scorer,assist,penalty,own_goal,observed) values(?,?,?,?,?,?,?,?,?)",
-                       (game,eh,ea,side,scorer,assist,penalty,own,now))
+            db.execute("insert into goals(game,h,a,side,scorer,assist,penalty,own_goal,observed,scorer_key,assist_key) values(?,?,?,?,?,?,?,?,?,?,?)",
+                       (game,eh,ea,side,scorer,assist,penalty,own,now,scorer_key,assist_key))
     if status in END and not stale and f.get("_detail") and valid and (h+a==0 or len(events)==h+a):
         db.execute("update selected_games set confirmed_final=1 where game=?",(game,))
 
@@ -216,16 +233,16 @@ def text_for(db,r):
     stage=fase_partida({"stageName":phase}) if phase else ""
     if title=="Brasileirão Série A":stage="38ª rodada"
     home,away=[CLUBS.get(f[k],f[k]) for k in ("homeTeamName","awayTeamName")]
-    author=r["scorer"] or "Autor a confirmar"
+    author=display_name(r["scorer"]) or "Autor a confirmar"
     if r["cancelled"]:
         return (f"{flag} GOL ANULADO DO {(home if r['side']=='home' else away).upper()}!\n"
                 f"{author} 🚫 Motivo a confirmar\n{flag} {home} {r['current_h']}x{r['current_a']} {away} {flag}\n"
                 f"🏆 {title}"+(f" | {stage}" if stage else "")+"\n\n📸 Reprodução\n🔔 Compartilhe e siga o canal !")
-    helper=r["assist"]
+    helper=display_name(r["assist"])
     def count(role):
         return db.execute(f"select count(*) from goals where game=? and side=? and {role}=? and not own_goal and not cancelled and h+a<=?",
                           (r["game"],r["side"],r[role],r["h"]+r["a"])).fetchone()[0]
-    n=count("scorer") if r["scorer"] and not r["own_goal"] else 0
+    n=count("scorer") if display_name(r["scorer"]) and not r["own_goal"] else 0
     if n>=2:author+=" "+{3:"🎩 HAT-TRICK",4:"🃏 PÔQUER",5:"🖐️ MANITA"}.get(n,f"({n})")
     n=count("assist") if helper else 0
     if n>=2:helper+=f" ({n})"
@@ -294,6 +311,59 @@ class Stream:
                    matchStatus="FINISHED" if period=="FINISHED" else "LIVE",matchPeriod=period,
                    clockUpdatedAt=clock.get("updatedAt"),_stamp=frame.get("timestamp"),events=events,lineups=players)
             self.inbox.put(("score",f))
+
+def profile_names(net):
+    # Name lookups have their own worker so the live score and Telegram queue can proceed.
+    roster_checked = {}
+    next_lookup = {}
+    with connect(DB) as db:
+        deadline = db.execute("select max(kickoff) from selected_games").fetchone()[0]+6*3600
+        while time.time() < deadline:
+            now = time.time()
+            requests = {}
+            for role in ("scorer", "assist"):
+                rows = db.execute(f"select game,{role}_key,{role} from goals where {role}_key is not null")
+                for game, key, raw in rows:
+                    if raw and not display_name(raw) and now >= next_lookup.get((game,key),0):
+                        requests[game,key] = raw
+            for (game,key),raw in requests.items():
+                next_lookup[game,key] = now + 300
+                try:
+                    if now >= roster_checked.get(game,0):
+                        fixture = net.goal("fixtures/"+game)
+                        if fixture.get("id") != game:
+                            continue
+                        for field in ("homeTeamId","awayTeamId"):
+                            roster = net.goal("teams/"+fixture[field]+"/players")
+                            with db:
+                                db.executemany("insert or ignore into players values(?,?,?)", [
+                                    (game,str(p["apiId"]),p["name"]) for p in roster
+                                    if p.get("teamId")==fixture[field] and p.get("apiId") and display_name(p.get("name"))
+                                ])
+                        roster_checked[game] = now + 3600
+                    cached = db.execute("select name from players where game=? and player_id=?",(game,key)).fetchone()
+                    name = display_name(cached[0]) if cached else None
+                    if not name:
+                        query = unicodedata.normalize("NFKD",raw).encode("ascii","ignore").decode().strip()
+                        if len(query)<2:
+                            continue
+                        for offset in (0,100,200):
+                            results = net.goal("players?"+urlencode(dict(search=query,limit=100,offset=offset)))
+                            name = next((p["name"] for p in results if str(p.get("apiId"))==key and display_name(p.get("name"))),None)
+                            if name or len(results)<100:
+                                break
+                    if name:
+                        with db:
+                            db.execute("insert or replace into players values(?,?,?)",(game,key,name))
+                            for role in ("scorer","assist"):
+                                db.execute(f"update goals set {role}=? where game=? and {role}_key=? and {role}=?",(name,game,key,raw))
+                except Remote as exc:
+                    if exc.code in (401,403,429):
+                        time.sleep(max(exc.retry,60))
+                        break
+            time.sleep(2)
+        while True:
+            time.sleep(3600)
 
 def poll_rest(net,inbox):
     with connect(DB) as db:
@@ -416,7 +486,8 @@ def run():
     stream=Stream(net,agenda["fixtures"],inbox)
     all_games=stream.fixtures.copy()
     threads=[threading.Thread(target=ws_recuperacao.run,args=(stream,cfg["goal"]),daemon=True),
-             threading.Thread(target=poll_rest,args=(net,inbox),daemon=True)]
+             threading.Thread(target=poll_rest,args=(net,inbox),daemon=True),
+             threading.Thread(target=profile_names,args=(net,),daemon=True)]
     for t in threads:t.start()
     LOG.info("Seleção verificada: %d jogos, @Nione_norficbot autorizado em @%s.",len(all_games),CHANNEL)
     tick=watch=0
