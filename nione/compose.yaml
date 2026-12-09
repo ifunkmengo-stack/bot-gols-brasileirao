@@ -1,0 +1,67 @@
+services:
+  gols:
+    build:
+      context: .
+      dockerfile: Dockerfile.sabado
+    image: nione-gols-e-sites:local
+    container_name: nione-alertas-telegram
+    network_mode: bridge
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Informe o destino que ja esta em uso}
+      NIONE_LANCES: "0"
+      SSL_CERT_FILE: /run/ca-do-ambiente.pem
+      HTTPS_PROXY:
+      HTTP_PROXY:
+      https_proxy:
+      http_proxy:
+      NO_PROXY:
+      no_proxy:
+    volumes:
+      - estado:/state
+      - recibos_lances:/recibos-lances:ro
+      - config:/run/goalbot:ro
+      - /etc/hosts:/etc/hosts:ro
+      - /etc/ssl/certs/ca-certificates.crt:/run/ca-do-ambiente.pem:ro
+  sites:
+    profiles: [lances]
+    image: nione-gols-e-sites:local
+    entrypoint: [python, /app/sites.py]
+    container_name: nione-lances-sites
+    network_mode: bridge
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}
+    depends_on: [gols]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      SSL_CERT_FILE: /run/ca-do-ambiente.pem
+      HTTPS_PROXY:
+      HTTP_PROXY:
+      https_proxy:
+      http_proxy:
+      NO_PROXY:
+      no_proxy:
+    volumes:
+      - estado:/state
+      - /etc/hosts:/etc/hosts:ro
+      - /etc/ssl/certs/ca-certificates.crt:/run/ca-do-ambiente.pem:ro
+volumes:
+  recibos_lances:
+    external: true
+    name: arena_lances_estado
+  estado:
+    external: true
+    name: nione_estado
+  config:
+    external: true
+    name: nione_config

@@ -1,0 +1,67 @@
+{
+  "day": "2026-12-09",
+  "timezone": "America/Sao_Paulo",
+  "bot": "@Nione_norficbot",
+  "action": "activate_today",
+  "status": "pending_server_verification",
+  "sourcePriority": [
+    "goal",
+    "espn"
+  ],
+  "fixturesRequested": [
+    {
+      "homeTeamName": "Palmeiras",
+      "awayTeamName": "Toluca"
+    },
+    {
+      "homeTeamName": "Rayo Vallecano",
+      "awayTeamName": "Athletic Bilbao"
+    },
+    {
+      "homeTeamName": "Real Betis",
+      "awayTeamName": "Como"
+    },
+    {
+      "homeTeamName": "Slovan Bratislava",
+      "awayTeamName": "Shakhtar Donetsk"
+    },
+    {
+      "homeTeamName": "Arsenal",
+      "awayTeamName": "Real Madrid"
+    },
+    {
+      "homeTeamName": "Liverpool",
+      "awayTeamName": "Porto"
+    },
+    {
+      "homeTeamName": "Borussia Dortmund",
+      "awayTeamName": "Inter"
+    },
+    {
+      "homeTeamName": "PSV",
+      "awayTeamName": "Atlético de Madrid"
+    },
+    {
+      "homeTeamName": "Stuttgart",
+      "awayTeamName": "Lille"
+    },
+    {
+      "homeTeamName": "LASK Linz",
+      "awayTeamName": "Fenerbahçe"
+    },
+    {
+      "homeTeamName": "Lens",
+      "awayTeamName": "Bodø/Glimt"
+    }
+  ],
+  "requirements": {
+    "resolveRealProviderIds": true,
+    "verifyLocalDate": true,
+    "preserveExistingState": true,
+    "excludeGoalsBeforeSelection": true,
+    "singleGoalSender": true,
+    "keepLancesSeparate": true,
+    "noUnverifiedGoalDelivery": true
+  },
+  "note": "Solicitação autorizada. Não é manifesto de fixtures validado: os IDs e horários precisam ser resolvidos no servidor antes de cadastrar. Não reutilizar após a data."
+}
